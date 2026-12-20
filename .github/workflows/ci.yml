@@ -12,7 +12,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: shellcheck -S warning sort-mirrors.sh dep/*.sh tests/run.sh tests/bin/curl
+      - run: shellcheck --version
+      - run: shellcheck -x -S warning sort-mirrors.sh lib/*.sh distros/*.sh tests/*.sh tests/bin/curl
 
   tests:
     runs-on: ubuntu-latest

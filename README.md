@@ -24,7 +24,7 @@ It fetches the official mirror lists, checks which mirrors are working and up to
 
 **Derivatives:**
 
-- Linux Mint, LMDE, MX Linux, elementary OS, KDE neon, Pop!\_OS, and Zorin OS: only entries that point to the Ubuntu or Debian archive are changed. The distribution's own repositories are not touched. If there is no such entry, nothing is changed.
+- Linux Mint, LMDE, MX Linux, elementary OS, KDE neon, Pop!\_OS, Zorin OS, and other systems with `ubuntu` or `debian` in `ID_LIKE`: only entries that point to the Ubuntu or Debian archive are changed. The distribution's own repositories are not touched. If there is no such entry, nothing is changed.
 - EndeavourOS, Garuda, and ArcoLinux: the Arch Linux mirrorlist is updated.
 - Manjaro, Kali, Artix, and others with their own repositories are **not supported**. The script stops without changing anything.
 
@@ -78,12 +78,41 @@ Every run saves the original files to a new directory in `/var/backups/sort-mirr
 
 The current files are backed up before a restore, so running `--restore` twice undoes it.
 
+## 🧩 Project Layout
+
+```text
+sort-mirrors.sh        options, distribution detection, loading of the modules
+lib/
+  ui.sh                messages, confirmation, sudo
+  mirrors.sh           mirror lists, testing and ranking (select_mirrors)
+  files.sh             preview, backups, atomic writes, restore (apply_changes)
+  apt.sh               replacing the mirror in APT sources (apt_update_mirrors)
+  apt-sources.awk      parser for sources.list and DEB822 files
+  pacman.sh            pacman mirrorlist helpers
+distros/
+  ubuntu.sh debian.sh arch.sh cachyos.sh
+tests/
+  run.sh               test runner
+  lib.sh               fake system root, fake web, checks
+  test-*.sh            tests per area
+  bin/curl             fake curl that serves files from the fake web
+```
+
+Modules receive their input as arguments and return results on standard output. The only shared settings are the command-line options, set once in `sort-mirrors.sh` and listed at the top of each file that reads them.
+
+### Adding a distribution
+
+1. Create `distros/NAME.sh` with a `NAME_main` function. It fetches the candidate mirrors and passes them to `select_mirrors` (or `apt_update_mirrors` for APT systems), then writes the result with `apply_changes`.
+2. Map the `ID` from `/etc/os-release` to `NAME` in `detect_distro` in `sort-mirrors.sh`. Only that module is loaded.
+3. Add tests in `tests/test-*.sh`.
+
 ## 🧪 Tests
 
 The tests use a temporary directory and a fake `curl`, so they need no network or root access:
 
 ```bash
-bash tests/run.sh
+bash tests/run.sh                      # all tests
+bash tests/run.sh tests/test-apt.sh    # one area
 ```
 
 ## 🔮 Roadmap

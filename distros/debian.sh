@@ -17,16 +17,16 @@ get_debian_mirrors() {
 
 debian_main() {
     local arch all candidates
+    local official="http://deb.debian.org/debian/"
+    local pattern='^(deb|cdn-fastly[.]deb|httpredir|ftp[0-9]*([.][a-z]+)?)[.]debian[.]org/debian/$'
     require_commands curl awk sed grep sort xargs od dpkg || return 1
     arch=$(dpkg --print-architecture) || return 1
-    OFFICIAL="http://deb.debian.org/debian/"
-    APT_PATTERN='^(deb|cdn-fastly[.]deb|httpredir|ftp[0-9]*([.][a-z]+)?)[.]debian[.]org/debian/$'
 
     echo "Architecture: $arch"
     log "Fetching the Debian mirror list..."
     all=$(get_debian_mirrors)
     [ -n "$all" ] || warn "No mirror list is available, only the official mirror will be tested."
-    candidates=$(printf '%s\n' "$OFFICIAL" "$all" | clean_urls | prefer_https)
+    candidates=$(printf '%s\n' "$official" "$all" | clean_urls | prefer_https)
 
-    apt_update_mirrors "Debian" "$arch" "$candidates" "$all"
+    apt_update_mirrors "Debian" "$arch" "$official" "$pattern" "$candidates" "$all"
 }

@@ -22,20 +22,20 @@ parse_launchpad() {
 }
 
 ubuntu_main() {
-    local arch page all candidates ports=0
+    local arch official pattern page all candidates archive="ports"
     require_commands curl awk sed grep sort xargs od dpkg || return 1
     arch=$(dpkg --print-architecture) || return 1
 
     # Ubuntu serves the other architectures from a separate archive.
     case "$arch" in
         amd64|i386)
-            OFFICIAL="http://archive.ubuntu.com/ubuntu/"
-            APT_PATTERN='^([a-z0-9-]+[.])*archive[.]ubuntu[.]com/ubuntu/$'
+            archive="main"
+            official="http://archive.ubuntu.com/ubuntu/"
+            pattern='^([a-z0-9-]+[.])*archive[.]ubuntu[.]com/ubuntu/$'
             ;;
         *)
-            ports=1
-            OFFICIAL="http://ports.ubuntu.com/ubuntu-ports/"
-            APT_PATTERN='^ports[.]ubuntu[.]com/(ubuntu-ports/)?$'
+            official="http://ports.ubuntu.com/ubuntu-ports/"
+            pattern='^ports[.]ubuntu[.]com/(ubuntu-ports/)?$'
             ;;
     esac
 
@@ -44,11 +44,11 @@ ubuntu_main() {
     page=$(fetch_url "https://launchpad.net/ubuntu/+archivemirrors") || page=""
     all=$(parse_launchpad all <<< "$page" | clean_urls)
     candidates=$(parse_launchpad up-to-date <<< "$page" | clean_urls)
-    if [ -z "$candidates" ] && [ "$ports" -eq 0 ]; then
+    if [ -z "$candidates" ] && [ "$archive" = "main" ]; then
         warn "Launchpad is not available, using mirrors.ubuntu.com."
         candidates=$(fetch_url "http://mirrors.ubuntu.com/mirrors.txt" | clean_urls)
     fi
-    if [ "$ports" -eq 1 ]; then
+    if [ "$archive" = "ports" ]; then
         all=$(grep 'ports' <<< "$all")
         candidates=$(grep 'ports' <<< "$candidates")
     else
@@ -56,7 +56,7 @@ ubuntu_main() {
         candidates=$(grep -v 'ports' <<< "$candidates")
     fi
     [ -n "$candidates" ] || warn "No mirror list is available, only the official mirror will be tested."
-    candidates=$(printf '%s\n' "$OFFICIAL" "$candidates" | clean_urls | prefer_https)
+    candidates=$(printf '%s\n' "$official" "$candidates" | clean_urls | prefer_https)
 
-    apt_update_mirrors "Ubuntu" "$arch" "$candidates" "$all"
+    apt_update_mirrors "Ubuntu" "$arch" "$official" "$pattern" "$candidates" "$all"
 }

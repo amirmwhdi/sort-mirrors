@@ -1,17 +1,37 @@
 #!/bin/bash
 # Finds the fastest package mirrors and applies them to the system.
+#
+# Layout:
+#   lib/      shared code, loaded at start
+#   distros/  one file per supported distribution, loaded when it is needed.
+#             distros/NAME.sh defines NAME_main, see "Adding a distribution" in README.md
+#
+# SORT_MIRRORS_ROOT makes the script use another directory as the file system root.
+# The tests use it, and it needs no root privileges.
 
 set -uo pipefail
 export LC_ALL=C
 
-SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
-MODULE_DIR="$SCRIPT_DIR/dep"
+if [ "${BASH_VERSINFO[0]}" -lt 4 ] || { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 4 ]; }; then
+    echo "ERROR: Bash 4.4 or newer is required." >&2
+    exit 1
+fi
 
-ASSUME_YES=0
-DRY_RUN=0
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+
+# Settings read by the modules.
+# shellcheck disable=SC2034
+{
+    LIB_DIR="$SCRIPT_DIR/lib"
+    DISTRO_DIR="$SCRIPT_DIR/distros"
+    ROOT="${SORT_MIRRORS_ROOT:-}"
+    [ -z "$ROOT" ] || ROOT="$(readlink -f -- "$ROOT")"
+    ASSUME_YES=0
+    DRY_RUN=0
+    TARGET=""
+}
 ACTION="update"
 RESTORE_ID=""
-TARGET=""
 
 usage() {
     cat << 'EOF'
@@ -56,13 +76,19 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-for module in common apt ubuntu debian arch cachyos; do
-    # shellcheck source=/dev/null
-    if ! source "$MODULE_DIR/$module.sh"; then
-        echo "ERROR: Could not load $MODULE_DIR/$module.sh" >&2
-        exit 1
-    fi
-done
+# shellcheck source=lib/ui.sh
+source "$LIB_DIR/ui.sh" &&
+    # shellcheck source=lib/mirrors.sh
+    source "$LIB_DIR/mirrors.sh" &&
+    # shellcheck source=lib/files.sh
+    source "$LIB_DIR/files.sh" &&
+    # shellcheck source=lib/apt.sh
+    source "$LIB_DIR/apt.sh" &&
+    # shellcheck source=lib/pacman.sh
+    source "$LIB_DIR/pacman.sh" || {
+    echo "ERROR: Could not load the files in $LIB_DIR" >&2
+    exit 1
+}
 
 WORK_DIR=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$WORK_DIR"' EXIT
@@ -83,41 +109,51 @@ get_os_var() {
     sed -n "s/^$1=//p" "$OS_RELEASE" | tail -n 1 | sed "s/^[\"']//; s/[\"']\$//"
 }
 
-OS_ID=$(get_os_var ID)
-OS_NAME=$(get_os_var PRETTY_NAME)
-echo "Distribution: ${OS_NAME:-${OS_ID:-unknown}}"
+# Prints the module for this system, or explains why there is none.
+detect_distro() {
+    local id like
+    id=$(get_os_var ID)
+    like=" $(get_os_var ID_LIKE) "
+    case "$id" in
+        ubuntu|pop|elementary|neon|zorin) echo ubuntu ;;
+        linuxmint)
+            # LMDE, the Debian edition, uses the same ID.
+            if [ -n "$(get_os_var UBUNTU_CODENAME)" ]; then echo ubuntu; else echo debian; fi
+            ;;
+        debian|mx) echo debian ;;
+        arch|endeavouros|garuda|arcolinux) echo arch ;;
+        cachyos) echo cachyos ;;
+        manjaro)
+            error "Manjaro has its own repositories. Use: sudo pacman-mirrors --fasttrack"
+            return 1
+            ;;
+        kali)
+            error "Kali has its own repositories. http://http.kali.org/kali already redirects to a nearby mirror."
+            return 1
+            ;;
+        *)
+            # Only APT derivatives are safe to guess: entries that do not point to the
+            # Ubuntu or Debian archive are never changed. Arch derivatives such as
+            # Manjaro and Artix would get foreign repositories.
+            case "$like" in
+                *" ubuntu "*) echo ubuntu ;;
+                *" debian "*) echo debian ;;
+                *)
+                    error "Unsupported distribution: ${id:-unknown}. No changes made."
+                    return 1
+                    ;;
+            esac
+            ;;
+    esac
+}
 
-case "$OS_ID" in
-    ubuntu|pop|elementary|neon|zorin)
-        ubuntu_main
-        ;;
-    linuxmint)
-        # LMDE, the Debian edition, uses the same ID.
-        if [ -n "$(get_os_var UBUNTU_CODENAME)" ]; then
-            ubuntu_main
-        else
-            debian_main
-        fi
-        ;;
-    debian|mx)
-        debian_main
-        ;;
-    arch|endeavouros|garuda|arcolinux)
-        arch_main
-        ;;
-    cachyos)
-        cachyos_main
-        ;;
-    manjaro)
-        error "Manjaro has its own repositories. Use: sudo pacman-mirrors --fasttrack"
-        exit 1
-        ;;
-    kali)
-        error "Kali has its own repositories. http://http.kali.org/kali already redirects to a nearby mirror."
-        exit 1
-        ;;
-    *)
-        error "Unsupported distribution: ${OS_ID:-unknown}. No changes made."
-        exit 1
-        ;;
-esac
+OS_NAME=$(get_os_var PRETTY_NAME)
+echo "Distribution: ${OS_NAME:-$(get_os_var ID)}"
+DISTRO=$(detect_distro) || exit 1
+
+# shellcheck source=/dev/null
+if ! source "$DISTRO_DIR/$DISTRO.sh"; then
+    error "Could not load $DISTRO_DIR/$DISTRO.sh"
+    exit 1
+fi
+"${DISTRO}_main"

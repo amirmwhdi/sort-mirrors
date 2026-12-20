@@ -1,5 +1,12 @@
 #!/bin/bash
-# CachyOS. Needs arch.sh for the Arch Linux repositories it also uses.
+# CachyOS, which uses its own repositories and the Arch Linux ones.
+#
+# Reads: TARGET (cachyos, arch, both or empty to ask), ASSUME_YES
+
+# shellcheck source=distros/arch.sh
+source "$DISTRO_DIR/arch.sh" || return 1
+
+CACHYOS_OFFICIAL="https://cdn77.cachyos.org/repo/"
 
 get_cachyos_mirrors() {
     local list
@@ -11,7 +18,7 @@ get_cachyos_mirrors() {
         list=$(fetch_url "https://raw.githubusercontent.com/CachyOS/CachyOS-PKGBUILDS/master/cachyos-mirrorlist/cachyos-mirrorlist" |
             sed -n 's|^Server = \(.*\)\$arch/\$repo *$|\1|p' | clean_urls)
     fi
-    printf '%s\n' "$OFFICIAL" "$list" | clean_urls | grep '^https:'
+    printf '%s\n' "$CACHYOS_OFFICIAL" "$list" | clean_urls | grep '^https:'
 }
 
 # True if pacman.conf includes the given mirrorlist.
@@ -21,16 +28,11 @@ mirrorlist_in_use() {
 }
 
 update_cachyos_mirrors() {
-    local level name file changes=()
-    OFFICIAL="https://cdn77.cachyos.org/repo/"
-    LATENCY_PATH="x86_64/cachyos/cachyos.db"
-    SPEED_PATH="$LATENCY_PATH"
-    VERIFY_KIND="pacman"
-    VERIFY_PATHS=("$LATENCY_PATH")
-    ROLLING=1
+    local level name file selected mirrors changes=()
+    local verify=("x86_64/cachyos/cachyos.db")
     for level in v3 v4; do
         if mirrorlist_in_use "cachyos-$level-mirrorlist"; then
-            VERIFY_PATHS+=("x86_64_$level/cachyos-$level/cachyos-$level.db")
+            verify+=("x86_64_$level/cachyos-$level/cachyos-$level.db")
         fi
     done
 
@@ -39,17 +41,19 @@ update_cachyos_mirrors() {
         return 1
     fi
     log "Fetching the CachyOS mirror list..."
-    select_mirrors "$(get_cachyos_mirrors)" || return 1
+    selected=$(select_mirrors pacman "$CACHYOS_OFFICIAL" "${verify[0]}" "${verify[0]}" \
+        "$(get_cachyos_mirrors)" "${verify[@]}") || return 1
+    mapfile -t mirrors <<< "$selected"
 
     # Each CPU level has its own directory, pacman.conf defines $arch_v3 and $arch_v4.
     for level in "" _v3 _v4; do
         name="cachyos${level/_/-}-mirrorlist"
         file="$ROOT/etc/pacman.d/$name"
         [ -f "$file" ] || continue
-        write_mirrorlist "\$arch$level/\$repo" > "$WORK_DIR/$name"
+        write_mirrorlist "\$arch$level/\$repo" "${mirrors[@]}" > "$WORK_DIR/$name"
         changes+=("$file" "$WORK_DIR/$name")
     done
-    apply_changes "${changes[@]}"
+    apply_changes "sudo pacman -Syyu" "${changes[@]}"
 }
 
 draw_menu() {
@@ -66,14 +70,18 @@ draw_menu() {
     printf '(Use Up/Down arrows and Enter to select)\033[K\n' >&2
 }
 
-# Sets TARGET to the chosen entry.
+# Prints the chosen target.
 choose_target() {
     local labels=("Only CachyOS Mirrors" "Only Arch Linux Mirrors" "Both")
     local values=(cachyos arch both)
     local selected=0 key rest
     draw_menu "$selected" "${labels[@]}"
     while IFS= read -rsn1 key; do
-        [ -n "$key" ] || { TARGET="${values[$selected]}"; log ""; return 0; }
+        if [ -z "$key" ]; then
+            log ""
+            echo "${values[$selected]}"
+            return 0
+        fi
         if [ "$key" = $'\e' ]; then
             rest=""
             read -rsn2 -t 1 rest
@@ -89,29 +97,28 @@ choose_target() {
 }
 
 cachyos_main() {
-    local status=0
+    local target="$TARGET" status=0
     require_commands curl awk sed grep sort xargs od || return 1
     require_x86_64 || return 1
 
-    if [ -z "$TARGET" ]; then
+    if [ -z "$target" ]; then
         if [ "$ASSUME_YES" -eq 1 ]; then
-            TARGET="both"
+            target="both"
         elif [ ! -t 0 ]; then
             error "Use --target cachyos, arch or both when there is no terminal."
             return 1
         else
-            choose_target || return 1
+            target=$(choose_target) || return 1
         fi
     fi
 
-    if [ "$TARGET" != "arch" ]; then
+    if [ "$target" != "arch" ]; then
         echo "=== CachyOS mirrors ==="
         update_cachyos_mirrors || status=1
     fi
-    if [ "$TARGET" != "cachyos" ]; then
+    if [ "$target" != "cachyos" ]; then
         echo "=== Arch Linux mirrors ==="
         update_arch_mirrors || status=1
     fi
-    [ "$CHANGED" -eq 0 ] || echo "Run 'sudo pacman -Syyu' to refresh the databases."
     return "$status"
 }

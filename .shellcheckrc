@@ -1,2 +1,0 @@
-# The modules share variables that are set in one file and used in another.
-disable=SC2034
