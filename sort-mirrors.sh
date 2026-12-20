@@ -78,19 +78,20 @@ while [ "$#" -gt 0 ]; do
     shift
 done
 
-# shellcheck source=lib/ui.sh
-source "$LIB_DIR/ui.sh" &&
-    # shellcheck source=lib/mirrors.sh
-    source "$LIB_DIR/mirrors.sh" &&
-    # shellcheck source=lib/files.sh
-    source "$LIB_DIR/files.sh" &&
-    # shellcheck source=lib/apt.sh
-    source "$LIB_DIR/apt.sh" &&
-    # shellcheck source=lib/pacman.sh
-    source "$LIB_DIR/pacman.sh" || {
-    echo "ERROR: Could not load the files in $LIB_DIR" >&2
+load_failed() {
+    echo "ERROR: Could not load $1" >&2
     exit 1
 }
+# shellcheck source=lib/ui.sh
+source "$LIB_DIR/ui.sh" || load_failed "$LIB_DIR/ui.sh"
+# shellcheck source=lib/mirrors.sh
+source "$LIB_DIR/mirrors.sh" || load_failed "$LIB_DIR/mirrors.sh"
+# shellcheck source=lib/files.sh
+source "$LIB_DIR/files.sh" || load_failed "$LIB_DIR/files.sh"
+# shellcheck source=lib/apt.sh
+source "$LIB_DIR/apt.sh" || load_failed "$LIB_DIR/apt.sh"
+# shellcheck source=lib/pacman.sh
+source "$LIB_DIR/pacman.sh" || load_failed "$LIB_DIR/pacman.sh"
 
 WORK_DIR=$(mktemp -d) || exit 1
 trap 'rm -rf -- "$WORK_DIR"' EXIT
