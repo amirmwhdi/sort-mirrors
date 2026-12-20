@@ -1,82 +1,123 @@
 #!/bin/bash
+# Finds the fastest package mirrors and applies them to the system.
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+set -uo pipefail
+export LC_ALL=C
+
+SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 MODULE_DIR="$SCRIPT_DIR/dep"
 
-if [ ! -f /etc/os-release ]; then
-    echo "ERROR: /etc/os-release not found. This script requires a modern Linux distribution."
+ASSUME_YES=0
+DRY_RUN=0
+ACTION="update"
+RESTORE_ID=""
+TARGET=""
+
+usage() {
+    cat << 'EOF'
+Usage: ./sort-mirrors.sh [OPTION]...
+
+Finds the fastest package mirrors for this system and applies them.
+
+Options:
+  -n, --dry-run         show what would change, without changing anything
+  -y, --yes             do not ask for confirmation
+      --target NAME     CachyOS only: cachyos, arch or both
+      --list-backups    list the available backups
+      --restore [ID]    restore a backup (default: the newest one)
+  -h, --help            show this help
+
+Exit status is 0 on success (also if you decline the changes) and 1 on failure.
+EOF
+}
+
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -n|--dry-run) DRY_RUN=1 ;;
+        -y|--yes) ASSUME_YES=1 ;;
+        --target)
+            TARGET="${2:-}"
+            case "$TARGET" in
+                cachyos|arch|both) shift ;;
+                *) echo "ERROR: --target must be cachyos, arch or both." >&2; exit 1 ;;
+            esac
+            ;;
+        --list-backups) ACTION="list" ;;
+        --restore)
+            ACTION="restore"
+            if [[ "${2:-}" == [0-9]* ]]; then
+                RESTORE_ID="$2"
+                shift
+            fi
+            ;;
+        -h|--help) usage; exit 0 ;;
+        *) echo "ERROR: Unknown option: $1" >&2; usage >&2; exit 1 ;;
+    esac
+    shift
+done
+
+for module in common apt ubuntu debian arch cachyos; do
+    # shellcheck source=/dev/null
+    if ! source "$MODULE_DIR/$module.sh"; then
+        echo "ERROR: Could not load $MODULE_DIR/$module.sh" >&2
+        exit 1
+    fi
+done
+
+WORK_DIR=$(mktemp -d) || exit 1
+trap 'rm -rf -- "$WORK_DIR"' EXIT
+trap 'exit 130' INT TERM
+
+case "$ACTION" in
+    list) list_backups; exit 0 ;;
+    restore) restore_backup "$RESTORE_ID"; exit $? ;;
+esac
+
+OS_RELEASE="$ROOT/etc/os-release"
+if [ ! -r "$OS_RELEASE" ]; then
+    error "/etc/os-release not found. This script requires a modern Linux distribution."
     exit 1
 fi
 
 get_os_var() {
-    grep -E "^$1=" /etc/os-release | cut -d= -f2- | tr -d '"' | head -n1
+    sed -n "s/^$1=//p" "$OS_RELEASE" | tail -n 1 | sed "s/^[\"']//; s/[\"']\$//"
 }
 
-ID=$(get_os_var ID)
-VERSION_ID=$(get_os_var VERSION_ID)
-PRETTY_NAME=$(get_os_var PRETTY_NAME)
-VERSION_CODENAME=$(get_os_var VERSION_CODENAME)
+OS_ID=$(get_os_var ID)
+OS_NAME=$(get_os_var PRETTY_NAME)
+echo "Distribution: ${OS_NAME:-${OS_ID:-unknown}}"
 
-[ -z "$VERSION_CODENAME" ] && VERSION_CODENAME=$(get_os_var UBUNTU_CODENAME)
-[ -z "$VERSION_CODENAME" ] && VERSION_CODENAME=$(get_os_var DEBIAN_CODENAME)
-
-case "$ID" in
-    ubuntu|linuxmint|pop|elementary|neon|zorin|kde)
-        DISTRO_ID="ubuntu"
+case "$OS_ID" in
+    ubuntu|pop|elementary|neon|zorin)
+        ubuntu_main
         ;;
-    debian|kali|mx|raspbian|deepin|pardus)
-        DISTRO_ID="debian"
+    linuxmint)
+        # LMDE, the Debian edition, uses the same ID.
+        if [ -n "$(get_os_var UBUNTU_CODENAME)" ]; then
+            ubuntu_main
+        else
+            debian_main
+        fi
+        ;;
+    debian|mx)
+        debian_main
+        ;;
+    arch|endeavouros|garuda|arcolinux)
+        arch_main
         ;;
     cachyos)
-        DISTRO_ID="cachyos"
+        cachyos_main
         ;;
-    arch|manjaro|endeavouros|garuda|artix|arcolinux)
-        DISTRO_ID="arch"
+    manjaro)
+        error "Manjaro has its own repositories. Use: sudo pacman-mirrors --fasttrack"
+        exit 1
+        ;;
+    kali)
+        error "Kali has its own repositories. http://http.kali.org/kali already redirects to a nearby mirror."
+        exit 1
         ;;
     *)
-        DISTRO_ID="$ID"
+        error "Unsupported distribution: ${OS_ID:-unknown}. No changes made."
+        exit 1
         ;;
 esac
-
-export VERSION_ID PRETTY_NAME VERSION_CODENAME
-
-load_modules() {
-    local distro_id="$1"
-    local module_file=""
-    
-    case "$distro_id" in
-        ubuntu|debian|arch|cachyos)
-            module_file="$MODULE_DIR/$distro_id.sh"
-            ;;
-        *)
-            echo "ERROR: Unsupported distribution: $distro_id"
-            echo "This script supports Ubuntu, Debian, Arch, and CachyOS (and their derivatives) only."
-            exit 1
-            ;;
-    esac
-    
-    if [ -f "$module_file" ]; then
-        source "$module_file"
-    else
-        echo "ERROR: Module file not found: $module_file"
-        exit 1
-    fi
-}
-
-echo "Distribution ID: $DISTRO_ID"
-echo "Version: $VERSION_ID"
-echo "Pretty name: $PRETTY_NAME"
-echo ""
-
-load_modules "$DISTRO_ID"
-
-case "$DISTRO_ID" in
-    ubuntu) ubuntu_main "$VERSION_ID" "$PRETTY_NAME" ;;
-    debian) debian_main "$VERSION_ID" "$PRETTY_NAME" ;;
-    cachyos) cachyos_main "$VERSION_ID" "$PRETTY_NAME" ;;
-    arch)   arch_main "$VERSION_ID" "$PRETTY_NAME" ;;
-esac
-
-echo ""
-echo "========================================="
-echo "Mirror manager completed successfully."
