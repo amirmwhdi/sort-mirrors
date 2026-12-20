@@ -7,8 +7,8 @@ begin "ubuntu deb822"
 ubuntu_web; ubuntu_system
 run --yes
 check "succeeds" ok
-check "only the mirror changes" diff -q \
-    <(sed 's#http://de.archive.ubuntu.com/ubuntu/#http://good.example/pub/ubuntu-archive/#' "$TMP/original") "$TMP/root/$SOURCES"
+sed 's#http://de.archive.ubuntu.com/ubuntu/#http://good.example/pub/ubuntu-archive/#' "$TMP/original" > "$TMP/expected"
+check "only the mirror changes" same "$SOURCES" expected
 check "makes a backup outside of sources.list.d" backups 1
 check "leaves nothing else behind" [ "$(find "$TMP/root/etc/apt/sources.list.d" -type f | wc -l)" -eq 1 ]
 check "tells what to run next" says "Run 'sudo apt update'"

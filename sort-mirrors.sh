@@ -32,6 +32,8 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
 }
 ACTION="update"
 RESTORE_ID=""
+# Some options are only read by the modules.
+# shellcheck disable=SC2034
 
 usage() {
     cat << 'EOF'

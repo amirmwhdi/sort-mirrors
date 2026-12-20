@@ -35,6 +35,8 @@ check() {
         failed=$((failed + 1))
         echo "FAIL: $test_name: $label"
         sed 's/^/    | /' "$TMP/output"
+        # Annotations are visible on GitHub without signing in.
+        [ "${GITHUB_ACTIONS:-}" != "true" ] || echo "::error title=$test_name::$label"
     fi
 }
 
@@ -49,7 +51,7 @@ fails() { [ "$status" -eq 1 ]; }
 says() { grep -qF -- "$1" "$TMP/output"; }
 has() { grep -qxF -- "$2" "$TMP/root/$1"; }
 lacks() { ! grep -qF -- "$2" "$TMP/root/$1"; }
-same() { cmp -s "$TMP/root/$1" "$TMP/$2"; }
+same() { [ "$(cksum < "$TMP/root/$1")" = "$(cksum < "$TMP/$2")" ]; }
 backups() { [ "$(find "$TMP/root/var/backups" -type f 2>/dev/null | wc -l)" -eq "$1" ]; }
 not_listed() { ! sed -n '/=== Fastest/,/^---/p' "$TMP/output" | grep -qF -- "$1"; }
 

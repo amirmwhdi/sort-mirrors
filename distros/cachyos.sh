@@ -4,7 +4,7 @@
 # Reads: TARGET (cachyos, arch, both or empty to ask), ASSUME_YES
 
 # shellcheck source=distros/arch.sh
-source "$DISTRO_DIR/arch.sh" || return 1
+source "$DISTRO_DIR/arch.sh"
 
 CACHYOS_OFFICIAL="https://cdn77.cachyos.org/repo/"
 

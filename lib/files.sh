@@ -8,6 +8,28 @@ BACKUP_ROOT="$ROOT/var/backups/sort-mirrors"
 # Path of the backup made by the last create_snapshot call.
 _snapshot=""
 
+# Usage: same_content [as_root] FILE1 FILE2
+# Compares with cksum from coreutils: cmp and diff are missing on minimal Arch systems.
+same_content() {
+    local run=()
+    if [ "$1" = "as_root" ]; then
+        run=(as_root)
+        shift
+    fi
+    [ "$("${run[@]}" cksum -- "$1" | cut -d ' ' -f 1,2)" = \
+        "$("${run[@]}" cksum -- "$2" | cut -d ' ' -f 1,2)" ]
+}
+
+# Prints the removed lines with "-" and the added lines with "+".
+show_changes() {
+    awk 'FNR == NR { old[$0]++; old_lines[++m] = $0; next }
+        { new[$0]++; new_lines[++n] = $0 }
+        END {
+            for (i = 1; i <= m; i++) if (!(old_lines[i] in new)) print "-" old_lines[i]
+            for (i = 1; i <= n; i++) if (!(new_lines[i] in old)) print "+" new_lines[i]
+        }' "$1" "$2"
+}
+
 # Replaces DST with the contents of SRC in one step, keeping owner and mode.
 replace_file() {
     local src="$1" dst="$2" tmp
@@ -15,7 +37,7 @@ replace_file() {
     if as_root cp -- "$src" "$tmp" &&
         as_root chmod --reference="$dst" -- "$tmp" &&
         as_root chown --reference="$dst" -- "$tmp" &&
-        as_root cmp -s -- "$src" "$tmp" &&
+        same_content as_root "$src" "$tmp" &&
         as_root mv -f -- "$tmp" "$dst"; then
         return 0
     fi
@@ -39,7 +61,7 @@ create_snapshot() {
         copy="$_snapshot${file#"$ROOT"}"
         as_root mkdir -p -- "$(dirname -- "$copy")" &&
             as_root cp -p -- "$file" "$copy" &&
-            as_root cmp -s -- "$file" "$copy" || return 1
+            same_content as_root "$file" "$copy" || return 1
     done
 }
 
@@ -63,7 +85,7 @@ apply_changes() {
     shift
     while [ "$#" -ge 2 ]; do
         real=$(readlink -f -- "$1")
-        if cmp -s -- "$real" "$2"; then
+        if same_content "$real" "$2"; then
             log "${1#"$ROOT"} already uses these mirrors."
         else
             targets+=("$real")
@@ -75,11 +97,7 @@ apply_changes() {
 
     for i in "${!targets[@]}"; do
         echo "--- Changes to ${targets[$i]#"$ROOT"}"
-        if command -v diff >/dev/null 2>&1; then
-            diff -U 0 "${targets[$i]}" "${contents[$i]}" | grep '^[-+]' | grep -Ev '^(---|\+\+\+) '
-        else
-            cat -- "${contents[$i]}"
-        fi
+        show_changes "${targets[$i]}" "${contents[$i]}"
     done
     echo ""
 
