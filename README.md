@@ -1,85 +1,101 @@
 # 🚀 Sort-Mirrors
 
-A powerful, lightweight, and interactive Bash script designed to automatically find, test, and apply the fastest package mirrors for **Arch Linux**, **Ubuntu**, **Debian**, and **CachyOS** based on your network's real-time latency.
+An interactive Bash script that finds, tests, and applies the fastest package mirrors for **Arch Linux**, **Ubuntu**, **Debian**, and **CachyOS**.
 
-Tired of slow package downloads? This script fetches official mirror lists, parses them securely, tests their response times concurrently, and safely applies the fastest one to your system.
+It fetches the official mirror lists, checks which mirrors are working and up to date, measures their real download speed, and safely applies the fastest ones to your system.
 
 ## ✨ Features
 
-- **Multi-Distro Support:** Now natively supports Arch, Ubuntu, Debian, and CachyOS.
-- **Auto-Detection:** Automatically detects your Linux distribution, version, and architecture (including `x86_64-v3` for CachyOS).
-- **Parallel Testing:** Tests multiple mirrors concurrently using `xargs` to save time.
-- **Broad Compatibility:**
-  - Supports both legacy (`sources.list`) and modern DEB822 (`.sources`) formats for Ubuntu/Debian.
-  - Auto-detects CPU architecture (`x86_64`, `aarch64`, etc.) for Arch-based systems.
-- **Safe & Secure:** Always creates a `.backup` of your original mirror configuration files before making any changes.
-- **Robust Fallbacks:** If HTML parsing of mirror lists fails (e.g., due to gzip/binary formats), the script automatically falls back to raw text lists or official main mirrors to ensure it never fails.
-- **Clean Output:** Properly redirects status messages to `stderr`, ensuring variables remain clean and uncorrupted.
-- **Zero Dependencies:** Only requires `bash` and `curl` (which are pre-installed on almost all Linux systems).
+- **Reliable results:** A mirror must answer with the right files for your release and architecture. Dead, incomplete, and outdated mirrors are rejected.
+- **Real speed test:** Mirrors are first tested in parallel for latency, then the best ones are compared by download speed.
+- **Keeps your configuration:** On Ubuntu and Debian only the mirror address is changed. Your components, suites, options, comments, security updates, and third-party repositories stay as they are.
+- **Both APT formats:** Supports `sources.list` and DEB822 (`.sources`) files.
+- **CachyOS CPU levels:** Writes the correct paths for the `x86_64`, `x86_64_v3`, and `x86_64_v4` mirrorlists.
+- **Safe:** Shows the changes and asks before applying them, makes a new backup on every run, and can restore any of them.
 
 ## 📦 Supported Distributions
 
-Currently, the script fully supports the following distributions out of the box:
+| Distribution   | Mirror Source                          | Changed Files                                                   |
+| :------------- | :------------------------------------- | :-------------------------------------------------------------- |
+| **Arch Linux** | `archlinux.org/mirrorlist/`            | `/etc/pacman.d/mirrorlist`                                      |
+| **CachyOS**    | `packages.cachyos.org/mirrors`         | `/etc/pacman.d/cachyos*-mirrorlist`, `/etc/pacman.d/mirrorlist` |
+| **Ubuntu**     | `launchpad.net/ubuntu/+archivemirrors` | Ubuntu entries in `/etc/apt/sources.list` and `sources.list.d/` |
+| **Debian**     | `debian.org/mirror/list-full`          | Debian entries in `/etc/apt/sources.list` and `sources.list.d/` |
 
-| Distribution   | Mirror Source                          | Target File                              |
-| :------------- | :------------------------------------- | :--------------------------------------- |
-| **Arch Linux** | `archlinux.org/mirrorlist/all/`        | `/etc/pacman.d/mirrorlist`               |
-| **CachyOS**    | `packages.cachyos.org/mirrors`         | `/etc/pacman.d/cachyos-mirrorlist`       |
-| **Ubuntu**     | `launchpad.net/ubuntu/+archivemirrors` | `/etc/apt/sources.list.d/ubuntu.sources` |
-| **Debian**     | `debian.org/mirror/list-full`          | `/etc/apt/sources.list.d/debian.sources` |
+**Derivatives:**
 
-_Note: Popular derivatives like Linux Mint, Pop!\_OS, and Manjaro are automatically mapped to their base distributions._
+- Linux Mint, LMDE, MX Linux, elementary OS, KDE neon, Pop!\_OS, and Zorin OS: only entries that point to the Ubuntu or Debian archive are changed. The distribution's own repositories are not touched. If there is no such entry, nothing is changed.
+- EndeavourOS, Garuda, and ArcoLinux: the Arch Linux mirrorlist is updated.
+- Manjaro, Kali, Artix, and others with their own repositories are **not supported**. The script stops without changing anything.
+
+The Arch Linux and CachyOS mirrors only support `x86_64`. Ubuntu and Debian work on every architecture their mirrors carry.
 
 ## 📥 Installation & Usage
-
-You don't need to install anything! Just clone the repository and run the script.
-
-### 1. Clone the repository
 
 ```bash
 git clone https://github.com/amirmwhdi/sort-mirrors.git
 cd sort-mirrors
-```
-
-### 2. Make the script executable
-
-```bash
-chmod +x sort-mirrors.sh
-```
-
-### 3. Run the script
-
-```bash
 ./sort-mirrors.sh
 ```
 
-The script will guide you through the process, show you the top 5 fastest mirrors, and ask for your confirmation before applying the changes.
+Run it as your normal user. It uses `sudo` only to write the files.
+
+| Option           | Description                                        |
+| :--------------- | :------------------------------------------------- |
+| `-n, --dry-run`  | Show what would change, without changing anything  |
+| `-y, --yes`      | Do not ask for confirmation                        |
+| `--target NAME`  | CachyOS only: `cachyos`, `arch`, or `both`         |
+| `--list-backups` | List the available backups                         |
+| `--restore [ID]` | Restore a backup (default: the newest one)         |
+| `-h, --help`     | Show the help                                      |
+
+The exit status is `0` on success and `1` on failure.
+
+### Requirements
+
+`bash`, `curl`, and the standard tools `awk`, `sed`, `grep`, `find`, and `xargs`, plus `sudo` unless you run it as root. Minimal installations may not have `curl` or `sudo`.
 
 ## 🛠️ How It Works
 
-1. **Identify:** Reads `/etc/os-release` to determine your OS, version, and codename.
-2. **Fetch:** Downloads the official mirror list from the respective distribution's website (handling gzip/compressed responses).
-3. **Parse:** Extracts valid HTTP/HTTPS URLs using `grep` and `sed`, filtering out static assets (like CSS/SVG) and internal dashboard links.
-4. **Test:** Uses `curl` to download a tiny test file (like `Release` or `core.db`) from each mirror securely, measuring the `time_total`.
-5. **Sort:** Sorts the mirrors based on their response time in ascending order.
-6. **Apply:** Safely backs up your current configuration and writes the fastest mirror to the system package manager config.
+1. **Identify:** Reads `/etc/os-release`. On Ubuntu and Debian the release is taken from your APT sources.
+2. **Fetch:** Downloads the official mirror list, with a fallback if it is not available.
+3. **Test:** Requests a small file from every mirror in parallel and sorts them by response time.
+4. **Verify:** Checks that the best mirrors have all the repositories you use, and compares their age with the official mirror.
+5. **Measure:** Downloads up to 4 MB from each of them, one at a time.
+6. **Apply:** Shows the changes, asks for confirmation, makes a backup, and replaces the files. APT gets the fastest mirror, pacman gets the five fastest.
 
-## 🔮 Roadmap (Future Development)
+Testing hundreds of mirrors can take a few minutes on a slow connection.
 
-We are actively working on expanding the script to natively support popular derivatives with dedicated optimizations and native mirror lists.
+## ♻️ Backups
 
-**Planned for upcoming releases:**
+Every run saves the original files to a new directory in `/var/backups/sort-mirrors/`.
 
-- [ ] **Manjaro Linux:** Dedicated support for `pacman-mirrors` API.
+```bash
+./sort-mirrors.sh --list-backups
+./sort-mirrors.sh --restore                    # the newest backup
+./sort-mirrors.sh --restore 20260102-150405    # a specific one
+```
+
+The current files are backed up before a restore, so running `--restore` twice undoes it.
+
+## 🧪 Tests
+
+The tests use a temporary directory and a fake `curl`, so they need no network or root access:
+
+```bash
+bash tests/run.sh
+```
+
+## 🔮 Roadmap
+
+- [ ] **Manjaro Linux:** Dedicated support for `pacman-mirrors`.
 - [ ] **Linux Mint:** Native Linux Mint mirror list integration.
 - [ ] **Pop!\_OS:** Dedicated Pop!\_OS repository mirroring.
 - [ ] **Kali Linux:** Native Kali rolling repository mirrors.
-- [ ] Add `--yes` or `-y` flag for non-interactive/automated deployments.
-- [ ] Add progress spinner during mirror testing.
 
 ## ⚠️ Disclaimer
 
-This script modifies critical system files (`/etc/apt/sources.list`, `/etc/pacman.d/mirrorlist`, etc.). Although it creates a `.backup` of your original files, please use it with caution. Ensure you have stable internet connectivity while running the script.
+This script modifies critical system files. Although it makes a backup first, please use it with caution. Try `--dry-run` to see the changes in advance.
 
 ## 📜 License
 
