@@ -73,6 +73,61 @@ check "dry run changes nothing" same "$SOURCES" original
 run
 check "no answer means no" same "$SOURCES" original
 check "no backup is made" backups 0
+run -ny
+check "combined short options work" says "Dry run"
+check "combined options change nothing" same "$SOURCES" original
+
+begin "stale mirror while the official one just changed"
+ubuntu_web; ubuntu_system
+for suite in noble-updates noble-backports; do
+    web archive.ubuntu.com/ubuntu/dists/$suite/Release "Origin: Test\n" "1 hour ago"
+    web good.example/pub/ubuntu-archive/dists/$suite/Release "Origin: Test\n" "1 hour ago"
+done
+apt_mirror stale.example/ubuntu noble amd64
+setting stale.example speed 99000000
+launchpad_row http://stale.example/ubuntu/ UP
+run --yes
+check "rejects it" lacks "$SOURCES" "stale.example"
+check "says why" says "stale.example/ubuntu/ (out of date)"
+
+begin "junk pages"
+ubuntu_web; ubuntu_system
+apt_mirror junk.example/ubuntu noble amd64
+web junk.example/ubuntu/dists/noble/main/binary-amd64/Release "<html>Blocked</html>"
+setting junk.example latency 0.001000
+launchpad_row http://junk.example/ubuntu/ UP
+run --yes
+check "are dropped in the first test" bash -c '! grep -q junk.example "$1"' _ "$TMP/output"
+
+begin "current mirror"
+ubuntu_web; ubuntu_system
+apt_mirror de.archive.ubuntu.com/ubuntu noble amd64
+setting de.archive.ubuntu.com speed 99000000
+run --yes
+check "is tested and kept when it is the fastest" same "$SOURCES" original
+check "says so" says "already uses these mirrors"
+
+begin "current mirror written differently"
+debian_web trixie
+setting deb.debian.org speed 99000000
+os_release 'ID=debian'
+echo "deb http://deb.debian.org/debian trixie main" > "$TMP/root/etc/apt/sources.list"
+cp "$TMP/root/etc/apt/sources.list" "$TMP/original"
+run --yes
+check "is not rewritten for a missing slash" same etc/apt/sources.list original
+
+begin "disabled and CRLF entries"
+ubuntu_web
+os_release 'ID=ubuntu'
+printf 'Types: deb\nURIs: http://archive.ubuntu.com/ubuntu/\nSuites: noble\nComponents: main\nEnabled: without\n' \
+    > "$TMP/root/etc/apt/sources.list.d/off.sources"
+printf 'Types: deb\r\nURIs: http://archive.ubuntu.com/ubuntu/\r\nSuites: noble\r\nComponents: main\r\n' \
+    > "$TMP/root/etc/apt/sources.list.d/crlf.sources"
+cp "$TMP/root/etc/apt/sources.list.d/off.sources" "$TMP/original"
+run --yes
+check "Enabled: without is left alone" same etc/apt/sources.list.d/off.sources original
+check "CRLF entries are changed" bash -c 'grep -q "^URIs: http://good.example/pub/ubuntu-archive/" "$1"' _ "$TMP/root/etc/apt/sources.list.d/crlf.sources"
+check "CRLF line endings are kept" [ "$(grep -c $'\r$' "$TMP/root/etc/apt/sources.list.d/crlf.sources")" -eq 4 ]
 
 begin "failed backup"
 ubuntu_web; ubuntu_system
@@ -140,12 +195,59 @@ echo "deb http://deb.debian.org/debian sid main" > "$TMP/root/etc/apt/sources.li
 run --yes
 check "stays on sid" has etc/apt/sources.list "deb http://good.example/debian/ sid main"
 
-begin "lmde"
+begin "debian unstable with experimental"
+debian_web sid
+rm -r "$TMP"/web/*/debian/dists/sid-*
+web deb.debian.org/debian/dists/experimental/Release
+web good.example/debian/dists/experimental/Release
+os_release 'ID=debian'
+printf 'deb http://deb.debian.org/debian sid main\ndeb http://deb.debian.org/debian experimental main\n' \
+    > "$TMP/root/etc/apt/sources.list"
+run --yes
+check "uses sid as the release" says "Release:      sid"
+
+begin "expired release file"
 debian_web trixie
+apt_mirror expired.example/debian trixie amd64
+web expired.example/debian/dists/trixie-updates/Release "Origin: Test\nValid-Until: Thu, 01 Jan 2026 00:00:00 UTC\n"
+setting expired.example speed 99000000
+web www.debian.org/mirror/list-full \
+    'Packages over HTTP: <tt><a href="http://good.example/debian/">x</a>\nPackages over HTTP: <tt><a href="http://expired.example/debian/">x</a>\n'
+os_release 'ID=debian'
+printf 'deb http://deb.debian.org/debian trixie main\ndeb http://deb.debian.org/debian trixie-updates main\n' \
+    > "$TMP/root/etc/apt/sources.list"
+run --yes
+check "is rejected" lacks etc/apt/sources.list expired.example
+check "says why" says "(expired dists/trixie-updates/Release)"
+
+begin "foreign architecture"
+debian_web trixie
+export FAKE_FOREIGN=i386
+web deb.debian.org/debian/dists/trixie/main/binary-i386/Release "Architecture: i386\n"
+apt_mirror multi.example/debian trixie amd64
+web multi.example/debian/dists/trixie/main/binary-i386/Release "Architecture: i386\n"
+setting multi.example speed 5000000
+web www.debian.org/mirror/list-full \
+    'Packages over HTTP: <tt><a href="http://good.example/debian/">x</a>\nPackages over HTTP: <tt><a href="http://multi.example/debian/">x</a>\n'
+os_release 'ID=debian'
+echo "deb http://deb.debian.org/debian trixie main" > "$TMP/root/etc/apt/sources.list"
+run --yes
+check "needs a mirror with i386" has etc/apt/sources.list "deb http://multi.example/debian/ trixie main"
+check "explains why the faster one is skipped" says "good.example/debian/ (no dists/trixie/main/binary-i386/Release)"
+
+begin "https"
+debian_web trixie
+apt_mirror plain.example/debian trixie amd64
+setting plain.example speed 99000000
+setting plain.example nohttps 1
+web www.debian.org/mirror/list-full \
+    'Packages over HTTP: <tt><a href="http://good.example/debian/">x</a>\nPackages over HTTP: <tt><a href="http://plain.example/debian/">x</a>\n'
 os_release 'ID=linuxmint' 'VERSION_CODENAME=gigi' 'DEBIAN_CODENAME=trixie'
 echo "deb https://deb.debian.org/debian trixie main" > "$TMP/root/etc/apt/sources.list"
 run --yes
-check "uses a Debian mirror" has etc/apt/sources.list "deb http://good.example/debian/ trixie main"
+check "LMDE uses a Debian mirror" ok
+check "stays HTTPS" has etc/apt/sources.list "deb https://good.example/debian/ trixie main"
+check "skips mirrors without HTTPS" lacks etc/apt/sources.list plain.example
 
 begin "offline"
 os_release 'ID=debian' 'VERSION_CODENAME=trixie'

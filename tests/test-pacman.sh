@@ -27,8 +27,8 @@ check "arch" has etc/pacman.d/mirrorlist 'Server = https://good.example/$repo/os
 begin "cachyos only"
 cachyos_web; arch_web
 cp "$TMP/root/etc/pacman.d/mirrorlist" "$TMP/original"
-run --yes --target cachyos
-check "succeeds" ok
+run --yes --target=cachyos
+check "succeeds with --target=NAME" ok
 check "leaves the Arch mirrorlist" same etc/pacman.d/mirrorlist original
 
 begin "cachyos mirror without v3"
@@ -36,6 +36,14 @@ cachyos_web
 rm -r "$TMP/web/good.example/cachyos/repo/x86_64_v3"
 run --yes --target cachyos
 check "is not used" lacks etc/pacman.d/cachyos-mirrorlist good.example
+
+begin "cachyos mirror without a repository in pacman.conf"
+cachyos_web
+printf '[cachyos-core-v3]\nInclude = /etc/pacman.d/cachyos-v3-mirrorlist\n' >> "$TMP/root/etc/pacman.conf"
+pacman_db cdn77.cachyos.org/repo/x86_64_v3/cachyos-core-v3/cachyos-core-v3.db
+run --yes --target cachyos
+check "is not used" lacks etc/pacman.d/cachyos-mirrorlist good.example
+check "says which one is missing" says "(no x86_64_v3/cachyos-core-v3/cachyos-core-v3.db)"
 
 begin "cachyos without a terminal"
 cachyos_web

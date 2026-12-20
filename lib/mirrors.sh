@@ -35,23 +35,6 @@ prefer_https() {
 
 # --------------------------------------------------------------------- probes
 
-# Prints "SECONDS URL" if the file exists on the mirror, "-" if it does not.
-# Runs in child processes started by xargs.
-probe_latency() {
-    local path="$1" url="$2" out
-    if out=$(curl -sL --max-redirs 3 -r 0-1023 --connect-timeout 5 --max-time 10 \
-        -o /dev/null -w '%{http_code} %{time_total}' "$url$path"); then
-        case "$out" in
-            200\ *|206\ *)
-                printf '%s %s\n' "${out#* }" "$url"
-                return
-                ;;
-        esac
-    fi
-    printf '%s\n' "-"
-}
-export -f probe_latency
-
 show_progress() {
     local total="$1" done_count=0 line
     while IFS= read -r line; do
@@ -71,12 +54,13 @@ probe_file() {
         -D "$prefix.head" -o "$prefix.body" -w '%{http_code}' "$url"
 }
 
-# Some servers answer 200 with a welcome page, so the contents are checked too.
+# Some servers answer 200 with a welcome, login or block page, so the contents are
+# checked too.
 valid_body() {
     local kind="$1" file="$2" magic
     [ -s "$file" ] || return 1
     case "$kind" in
-        apt*)
+        apt)
             grep -Eq '^(Origin|Suite|Codename|Architecture):' "$file"
             ;;
         pacman)
@@ -89,6 +73,29 @@ valid_body() {
     esac
 }
 
+# Usage: probe_latency KIND TEMP_DIR PATH URL
+# Prints "SECONDS URL" if the mirror has a valid copy of the file, "-" if not.
+# Runs in child processes started by xargs.
+probe_latency() {
+    local kind="$1" dir="$2" path="$3" url="$4" body out
+    body=$(mktemp "$dir/probe.XXXXXX") || { printf '%s\n' "-"; return; }
+    if out=$(curl -sL --max-redirs 3 -r 0-1023 --connect-timeout 5 --max-time 10 \
+        -o "$body" -w '%{http_code} %{time_total}' "$url$path"); then
+        case "$out" in
+            200\ *|206\ *)
+                if valid_body "$kind" "$body"; then
+                    rm -f -- "$body"
+                    printf '%s %s\n' "${out#* }" "$url"
+                    return
+                fi
+                ;;
+        esac
+    fi
+    rm -f -- "$body"
+    printf '%s\n' "-"
+}
+export -f probe_latency valid_body
+
 # Prints the Last-Modified time as a Unix timestamp, or 0 if it is unknown.
 header_mtime() {
     local value
@@ -100,15 +107,23 @@ header_mtime() {
     fi
 }
 
-# A mirror is stale if it lacks a change that has been public for over a day.
-# Repositories that change daily always have a recent change, so for those the
-# distance to the official mirror is limited as well.
+# A mirror is stale if it lacks a change that has been public for over a day, or
+# if it is more than two days behind. The second rule matters for files that change
+# every day, such as Debian's -updates, which never have a day-old change.
 is_stale() {
-    local kind="$1" mirror="$2" official="$3" now
+    local mirror="$1" official="$2" now
     [ "$mirror" -gt 0 ] && [ "$official" -gt 0 ] && [ "$mirror" -lt "$official" ] || return 1
     now=$(date +%s)
-    [ $((now - official)) -gt "$MIRRORS_DAY" ] && return 0
-    [ "$kind" != "apt" ] && [ $((official - mirror)) -gt $((2 * MIRRORS_DAY)) ]
+    [ $((now - official)) -gt "$MIRRORS_DAY" ] || [ $((official - mirror)) -gt $((2 * MIRRORS_DAY)) ]
+}
+
+# True if an APT Release file has a Valid-Until date in the past: apt refuses it.
+is_expired() {
+    local value until
+    value=$(tr -d '\r' < "$1" | sed -n 's/^Valid-Until: *//p' | head -n 1)
+    [ -n "$value" ] || return 1
+    until=$(date -d "$value" +%s 2>/dev/null) || return 1
+    [ "$until" -lt "$(date +%s)" ]
 }
 
 # --------------------------------------------------------------------- checks
@@ -169,8 +184,12 @@ verify_mirror() {
             echo "invalid ${_checked_paths[$i]}" > "$prefix.result"
             return
         fi
-        if is_stale "$kind" "$(header_mtime "$prefix.head")" "${_checked_mtimes[$i]}"; then
+        if is_stale "$(header_mtime "$prefix.head")" "${_checked_mtimes[$i]}"; then
             echo "out of date" > "$prefix.result"
+            return
+        fi
+        if [ "$kind" = "apt" ] && is_expired "$prefix.body"; then
+            echo "expired ${_checked_paths[$i]}" > "$prefix.result"
             return
         fi
     done
@@ -191,7 +210,7 @@ measure_speed() {
 # ------------------------------------------------------------------ selection
 
 # Usage: select_mirrors KIND OFFICIAL LATENCY_PATH SPEED_PATH CANDIDATES VERIFY_PATH...
-#   KIND          apt (stable release), apt-rolling or pacman
+#   KIND          apt or pacman, decides how file contents are checked
 #   OFFICIAL      base URL of the official mirror, the reference for freshness
 #   LATENCY_PATH  small file requested from every candidate
 #   SPEED_PATH    larger file used to compare the download speed of the finalists
@@ -208,7 +227,7 @@ select_mirrors() {
     total=$(wc -l <<< "$candidates")
     log "Testing $total mirrors..."
     ranked=$(tr '\n' '\0' <<< "$candidates" |
-        xargs -0 -r -n 1 -P "$MIRRORS_JOBS" bash -c 'probe_latency "$@"' _ "$latency_path" |
+        xargs -0 -r -n 1 -P "$MIRRORS_JOBS" bash -c 'probe_latency "$@"' _ "$kind" "$WORK_DIR" "$latency_path" |
         show_progress "$total" | grep -v '^-$' | sort -n)
     if [ -z "$ranked" ]; then
         error "No mirror has the required files. Check your internet connection."

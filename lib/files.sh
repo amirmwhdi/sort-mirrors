@@ -113,13 +113,17 @@ apply_changes() {
         error "Backup failed. No changes made."
         return 1
     fi
+    # Ctrl-C must not leave some files changed and others not.
+    trap '' INT TERM
     for i in "${!targets[@]}"; do
         if ! replace_file "${contents[$i]}" "${targets[$i]}"; then
             error "Could not write ${targets[$i]}. Restoring the previous files."
             restore_files "$_snapshot" "${targets[@]}"
+            trap 'exit 130' INT TERM
             return 1
         fi
     done
+    trap 'exit 130' INT TERM
     echo "Updated: ${targets[*]#"$ROOT"}"
     echo "Backup:  ${_snapshot#"$ROOT"} (undo with --restore)"
     echo "Run '$next_step' to use the new mirrors."
@@ -135,7 +139,7 @@ list_backups() {
 
 # Restores a backup, the newest one by default. The current files are backed up first.
 restore_backup() {
-    local id="$1" source_dir files=() existing=() file i
+    local id="$1" source_dir files=() existing=() file i status
     [ -n "$id" ] || id=$(list_backups | tail -n 1)
     if [ -z "$id" ]; then
         error "There are no backups in ${BACKUP_ROOT#"$ROOT"}."
@@ -173,6 +177,10 @@ restore_backup() {
         error "Could not back up the current files. No changes made."
         return 1
     fi
-    restore_files "$source_dir" "${existing[@]}" || return 1
+    trap '' INT TERM
+    restore_files "$source_dir" "${existing[@]}"
+    status=$?
+    trap 'exit 130' INT TERM
+    [ "$status" -eq 0 ] || return 1
     echo "Restored $id. The replaced files were saved to ${_snapshot#"$ROOT"}."
 }

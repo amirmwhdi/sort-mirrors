@@ -39,7 +39,6 @@ ubuntu_main() {
             ;;
     esac
 
-    echo "Architecture: $arch"
     log "Fetching the Ubuntu mirror list..."
     page=$(fetch_url "https://launchpad.net/ubuntu/+archivemirrors") || page=""
     all=$(parse_launchpad all <<< "$page" | clean_urls)
@@ -56,7 +55,7 @@ ubuntu_main() {
         candidates=$(grep -v 'ports' <<< "$candidates")
     fi
     [ -n "$candidates" ] || warn "No mirror list is available, only the official mirror will be tested."
-    candidates=$(printf '%s\n' "$official" "$candidates" | clean_urls | prefer_https)
+    candidates=$(printf '%s\n' "$official" "$candidates" | clean_urls)
 
     apt_update_mirrors "Ubuntu" "$arch" "$official" "$pattern" "$candidates" "$all"
 }

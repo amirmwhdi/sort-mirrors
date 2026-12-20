@@ -21,19 +21,32 @@ get_cachyos_mirrors() {
     printf '%s\n' "$CACHYOS_OFFICIAL" "$list" | clean_urls | grep '^https:'
 }
 
-# True if pacman.conf includes the given mirrorlist.
-mirrorlist_in_use() {
-    grep -Eq "^[[:space:]]*Include[[:space:]]*=[[:space:]]*/etc/pacman.d/$1[[:space:]]*$" \
-        "$ROOT/etc/pacman.conf" 2>/dev/null
+# Prints the database path of every repository in pacman.conf that uses a CachyOS
+# mirrorlist, for example x86_64_v3/cachyos-core-v3/cachyos-core-v3.db.
+cachyos_databases() {
+    awk '
+        /^[ \t]*\[.*\][ \t]*$/ {
+            repo = $0
+            gsub(/[][ \t]/, "", repo)
+        }
+        /^[ \t]*Include[ \t]*=/ && repo != "" && repo != "options" {
+            file = $0
+            sub(/^[^=]*=[ \t]*/, "", file)
+            sub(/[ \t]*$/, "", file)
+            if (file == "/etc/pacman.d/cachyos-mirrorlist") dir = "x86_64"
+            else if (file == "/etc/pacman.d/cachyos-v3-mirrorlist") dir = "x86_64_v3"
+            else if (file == "/etc/pacman.d/cachyos-v4-mirrorlist") dir = "x86_64_v4"
+            else next
+            print dir "/" repo "/" repo ".db"
+        }
+    ' "$ROOT/etc/pacman.conf" 2>/dev/null
 }
 
 update_cachyos_mirrors() {
-    local level name file selected mirrors changes=()
+    local level name file path selected mirrors changes=()
     local verify=("x86_64/cachyos/cachyos.db")
-    for level in v3 v4; do
-        if mirrorlist_in_use "cachyos-$level-mirrorlist"; then
-            verify+=("x86_64_$level/cachyos-$level/cachyos-$level.db")
-        fi
+    for path in $(cachyos_databases); do
+        [ "$path" = "${verify[0]}" ] || verify+=("$path")
     done
 
     if [ ! -f "$ROOT/etc/pacman.d/cachyos-mirrorlist" ]; then

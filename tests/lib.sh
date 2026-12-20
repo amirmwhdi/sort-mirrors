@@ -9,7 +9,14 @@ trap 'rm -rf "$TMP"' EXIT
 
 mkdir "$TMP/bin"
 cp "$TESTS_DIR/bin/curl" "$TMP/bin/curl"
-printf '#!/bin/bash\necho "${FAKE_ARCH:-amd64}"\n' > "$TMP/bin/dpkg"
+cat > "$TMP/bin/dpkg" << 'EOF'
+#!/bin/bash
+if [ "$1" = "--print-foreign-architectures" ]; then
+    [ -z "${FAKE_FOREIGN:-}" ] || echo "$FAKE_FOREIGN"
+else
+    echo "${FAKE_ARCH:-amd64}"
+fi
+EOF
 printf '#!/bin/bash\necho "${FAKE_MACHINE:-x86_64}"\n' > "$TMP/bin/uname"
 chmod +x "$TMP"/bin/*
 export PATH="$TMP/bin:$PATH"
@@ -23,7 +30,7 @@ begin() {
     rm -rf "$TMP/root" "$TMP/web"
     mkdir -p "$TMP/root/etc/apt/sources.list.d" "$TMP/root/etc/pacman.d" "$TMP/web"
     export SORT_MIRRORS_ROOT="$TMP/root" FAKE_WEB="$TMP/web"
-    unset FAKE_ARCH FAKE_MACHINE
+    unset FAKE_ARCH FAKE_FOREIGN FAKE_MACHINE
 }
 
 check() {

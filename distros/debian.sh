@@ -22,11 +22,10 @@ debian_main() {
     require_commands curl awk sed grep sort xargs od dpkg || return 1
     arch=$(dpkg --print-architecture) || return 1
 
-    echo "Architecture: $arch"
     log "Fetching the Debian mirror list..."
     all=$(get_debian_mirrors)
     [ -n "$all" ] || warn "No mirror list is available, only the official mirror will be tested."
-    candidates=$(printf '%s\n' "$official" "$all" | clean_urls | prefer_https)
+    candidates=$(printf '%s\n' "$official" "$all" | clean_urls)
 
     apt_update_mirrors "Debian" "$arch" "$official" "$pattern" "$candidates" "$all"
 }

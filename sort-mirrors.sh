@@ -26,14 +26,14 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
     DISTRO_DIR="$SCRIPT_DIR/distros"
     ROOT="${SORT_MIRRORS_ROOT:-}"
     [ -z "$ROOT" ] || ROOT="$(readlink -f -- "$ROOT")"
+    # The real root is no test root: sudo is still needed there.
+    [ "$ROOT" != "/" ] || ROOT=""
     ASSUME_YES=0
     DRY_RUN=0
     TARGET=""
 }
 ACTION="update"
 RESTORE_ID=""
-# Some options are only read by the modules.
-# shellcheck disable=SC2034
 
 usage() {
     cat << 'EOF'
@@ -53,8 +53,13 @@ Exit status is 0 on success (also if you decline the changes) and 1 on failure.
 EOF
 }
 
+# Some options are only read by the modules.
+# shellcheck disable=SC2034
 while [ "$#" -gt 0 ]; do
     case "$1" in
+        # --name=value becomes --name value, -ny becomes -n -y.
+        --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}"; continue ;;
+        -[!-]?*) set -- "${1:0:2}" "-${1:2}" "${@:2}"; continue ;;
         -n|--dry-run) DRY_RUN=1 ;;
         -y|--yes) ASSUME_YES=1 ;;
         --target)

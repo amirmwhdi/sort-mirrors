@@ -6,12 +6,12 @@ It fetches the official mirror lists, checks which mirrors are working and up to
 
 ## ✨ Features
 
-- **Reliable results:** A mirror must answer with the right files for your release and architecture. Dead, incomplete, and outdated mirrors are rejected.
-- **Real speed test:** Mirrors are first tested in parallel for latency, then the best ones are compared by download speed.
-- **Keeps your configuration:** On Ubuntu and Debian only the mirror address is changed. Your components, suites, options, comments, security updates, and third-party repositories stay as they are.
+- **Reliable results:** A mirror must answer with valid files for your release and for every architecture you use (including multiarch, such as i386). Dead, incomplete, outdated, and expired mirrors are rejected, and so are block or login pages.
+- **Real speed test:** Mirrors are first tested in parallel for latency, then the best ones are compared by download speed. Your current mirror is tested too, so cloud mirrors such as `*.ec2.archive.ubuntu.com` are only replaced by faster ones.
+- **Keeps your configuration:** On Ubuntu and Debian only the mirror address is changed. Your components, suites, options, comments, security updates, and third-party repositories stay as they are. If you use HTTPS, only HTTPS mirrors are considered.
 - **Both APT formats:** Supports `sources.list` and DEB822 (`.sources`) files.
 - **CachyOS CPU levels:** Writes the correct paths for the `x86_64`, `x86_64_v3`, and `x86_64_v4` mirrorlists.
-- **Safe:** Shows the changes and asks before applying them, makes a new backup on every run, and can restore any of them.
+- **Safe:** Shows the changes and asks before applying them, backs up the files every time it changes them, and can restore any backup.
 
 ## 📦 Supported Distributions
 
@@ -24,7 +24,7 @@ It fetches the official mirror lists, checks which mirrors are working and up to
 
 **Derivatives:**
 
-- Linux Mint, LMDE, MX Linux, elementary OS, KDE neon, Pop!\_OS, Zorin OS, and other systems with `ubuntu` or `debian` in `ID_LIKE`: only entries that point to the Ubuntu or Debian archive are changed. The distribution's own repositories are not touched. If there is no such entry, nothing is changed.
+- Linux Mint, LMDE, MX Linux, elementary OS, KDE neon, Pop!\_OS, Zorin OS, and other systems with `ubuntu` or `debian` in `ID_LIKE`: only entries that point to the Ubuntu or Debian archive are changed. The distribution's own repositories are not touched. If there is no such entry, nothing is changed. This can be the case on Pop!\_OS, which may use its own copy of the Ubuntu archive.
 - EndeavourOS, Garuda, and ArcoLinux: the Arch Linux mirrorlist is updated.
 - Manjaro, Kali, Artix, and others with their own repositories are **not supported**. The script stops without changing anything.
 
@@ -44,23 +44,28 @@ Run it as your normal user. It uses `sudo` only to write the files.
 | :--------------- | :------------------------------------------------- |
 | `-n, --dry-run`  | Show what would change, without changing anything  |
 | `-y, --yes`      | Do not ask for confirmation                        |
-| `--target NAME`  | CachyOS only: `cachyos`, `arch`, or `both`         |
+| `--target NAME`  | CachyOS only: `cachyos`, `arch`, or `both`. Without it, a menu asks. |
 | `--list-backups` | List the available backups                         |
 | `--restore [ID]` | Restore a backup (default: the newest one)         |
 | `-h, --help`     | Show the help                                      |
 
-The exit status is `0` on success and `1` on failure.
+Options can also be written as `--target=both`, and short ones combined, as in `-ny`. The exit status is `0` on success and `1` on failure.
 
 ### Requirements
 
-`bash`, `curl`, and the standard tools `awk`, `sed`, `grep`, `find`, and `xargs`, plus `sudo` unless you run it as root. Minimal installations may not have `curl` or `sudo`.
+- Bash 4.4 or newer and `curl`
+- GNU coreutils (`date -d`, `chmod --reference`, `od`, `cksum`), `awk`, `sed`, `grep`, and findutils (`find`, `xargs`), which every supported distribution has
+- `dpkg` on Ubuntu and Debian
+- `sudo`, unless you run it as root
+
+Minimal installations may not have `curl` or `sudo`.
 
 ## 🛠️ How It Works
 
 1. **Identify:** Reads `/etc/os-release`. On Ubuntu and Debian the release is taken from your APT sources.
 2. **Fetch:** Downloads the official mirror list, with a fallback if it is not available.
-3. **Test:** Requests a small file from every mirror in parallel and sorts them by response time.
-4. **Verify:** Checks that the best mirrors have all the repositories you use, and compares their age with the official mirror.
+3. **Test:** Requests a small file from every mirror and from your current one in parallel, checks its contents, and sorts them by response time.
+4. **Verify:** Checks that the best mirrors have all the repositories and architectures you use, and compares their age with the official mirror. A mirror is outdated if it lacks a change that has been out for a day or is more than two days behind. APT files whose `Valid-Until` date has passed are rejected too.
 5. **Measure:** Downloads up to 4 MB from each of them, one at a time.
 6. **Apply:** Shows the changes, asks for confirmation, makes a backup, and replaces the files. APT gets the fastest mirror, pacman gets the five fastest.
 
@@ -68,7 +73,7 @@ Testing hundreds of mirrors can take a few minutes on a slow connection.
 
 ## ♻️ Backups
 
-Every run saves the original files to a new directory in `/var/backups/sort-mirrors/`.
+Every time the script changes files, it first saves them to a new directory in `/var/backups/sort-mirrors/`. Nothing is saved if you decline or use `--dry-run`. Backups are small and are never deleted automatically; remove old ones with `sudo rm -r /var/backups/sort-mirrors/ID`.
 
 ```bash
 ./sort-mirrors.sh --list-backups

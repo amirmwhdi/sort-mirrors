@@ -3,6 +3,7 @@
 # $FAKE_WEB/HOST/.down     the host refuses connections, and does so quickly
 # $FAKE_WEB/HOST/.latency  value for time_total (default 0.500000)
 # $FAKE_WEB/HOST/.speed    value for speed_download (default 1000000)
+# $FAKE_WEB/HOST/.nohttps  the host only answers over plain HTTP
 
 fail=0 head="" body="" format="" url=""
 while [ "$#" -gt 0 ]; do
@@ -29,7 +30,7 @@ latency=0.500000 speed=1000000 code=404 status=0
 [ -f "$host/.speed" ] && speed=$(< "$host/.speed")
 [ -n "$head" ] && : > "$head"
 
-if [ ! -d "$host" ] || [ -f "$host/.down" ]; then
+if [ ! -d "$host" ] || [ -f "$host/.down" ] || { [[ "$url" == https:* ]] && [ -f "$host/.nohttps" ]; }; then
     code=000 latency=0.001218 speed=0 status=7
 elif [ -f "$file" ]; then
     code=200
