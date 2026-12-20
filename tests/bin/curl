@@ -1,0 +1,54 @@
+#!/bin/bash
+# Stand-in for curl that serves files from $FAKE_WEB/HOST/PATH.
+# $FAKE_WEB/HOST/.down     the host refuses connections, and does so quickly
+# $FAKE_WEB/HOST/.latency  value for time_total (default 0.500000)
+# $FAKE_WEB/HOST/.speed    value for speed_download (default 1000000)
+
+fail=0 head="" body="" format="" url=""
+while [ "$#" -gt 0 ]; do
+    case "$1" in
+        -D) head="$2"; shift ;;
+        -o) body="$2"; shift ;;
+        -w) format="$2"; shift ;;
+        -r|-A|--max-redirs|--connect-timeout|--max-time|--retry) shift ;;
+        -f*) fail=1 ;;
+        -*) ;;
+        *) url="$1" ;;
+    esac
+    shift
+done
+
+path="${url#*://}"
+path="${path%%\?*}"
+host="$FAKE_WEB/${path%%/*}"
+file="$FAKE_WEB/$path"
+[[ "$file" == */ ]] && file="${file}index"
+latency=0.500000 speed=1000000 code=404 status=0
+
+[ -f "$host/.latency" ] && latency=$(< "$host/.latency")
+[ -f "$host/.speed" ] && speed=$(< "$host/.speed")
+[ -n "$head" ] && : > "$head"
+
+if [ ! -d "$host" ] || [ -f "$host/.down" ]; then
+    code=000 latency=0.001218 speed=0 status=7
+elif [ -f "$file" ]; then
+    code=200
+    [ -n "$head" ] && printf 'HTTP/1.1 200 OK\r\nLast-Modified: %s\r\n' \
+        "$(date -u -r "$file" '+%a, %d %b %Y %H:%M:%S GMT')" > "$head"
+    if [ -n "$body" ]; then cat "$file" > "$body"; else cat "$file"; fi
+else
+    latency=0.010000
+    if [ "$fail" -eq 1 ]; then
+        status=22
+    elif [ -n "$body" ]; then
+        echo "not found" > "$body"
+    else
+        echo "not found"
+    fi
+fi
+
+format="${format//%\{http_code\}/$code}"
+format="${format//%\{time_total\}/$latency}"
+format="${format//%\{speed_download\}/$speed}"
+printf '%s' "$format"
+exit "$status"
