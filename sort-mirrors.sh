@@ -31,6 +31,7 @@ SCRIPT_DIR="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
     ASSUME_YES=0
     DRY_RUN=0
     TARGET=""
+    LIMIT=0
 }
 ACTION="update"
 RESTORE_ID=""
@@ -39,17 +40,22 @@ usage() {
     cat << 'EOF'
 Usage: ./sort-mirrors.sh [OPTION]...
 
-Finds the fastest package mirrors for this system and applies them.
+Finds the fastest package mirrors for this system and applies them. Every complete
+and up-to-date mirror gets a download test of about 2 seconds plus its connection
+time, one at a time, and the mirrors are sorted by download speed. With hundreds of
+mirrors this takes 15 to 50 minutes; --limit 50 makes it a few minutes.
 
 Options:
   -n, --dry-run         show what would change, without changing anything
   -y, --yes             do not ask for confirmation
+  -l, --limit N         speed-test only the N mirrors with the lowest latency
       --target NAME     CachyOS only: cachyos, arch or both
       --list-backups    list the available backups
       --restore [ID]    restore a backup (default: the newest one)
   -h, --help            show this help
 
-Exit status is 0 on success (also if you decline the changes) and 1 on failure.
+Exit status is 0 on success (also if you decline the changes), 1 on failure and 130
+when stopped with Ctrl-C.
 EOF
 }
 
@@ -57,11 +63,20 @@ EOF
 # shellcheck disable=SC2034
 while [ "$#" -gt 0 ]; do
     case "$1" in
-        # --name=value becomes --name value, -ny becomes -n -y.
+        # --name=value becomes --name value, -l5 becomes -l 5, -ny becomes -n -y.
         --*=*) set -- "${1%%=*}" "${1#*=}" "${@:2}"; continue ;;
+        -l?*) set -- -l "${1:2}" "${@:2}"; continue ;;
         -[!-]?*) set -- "${1:0:2}" "-${1:2}" "${@:2}"; continue ;;
         -n|--dry-run) DRY_RUN=1 ;;
         -y|--yes) ASSUME_YES=1 ;;
+        -l|--limit)
+            LIMIT="${2:-}"
+            if [[ ! "$LIMIT" =~ ^[1-9][0-9]*$ ]]; then
+                echo "ERROR: --limit needs a number greater than 0." >&2
+                exit 1
+            fi
+            shift
+            ;;
         --target)
             TARGET="${2:-}"
             case "$TARGET" in

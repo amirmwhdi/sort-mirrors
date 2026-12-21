@@ -11,6 +11,10 @@ check "writes the mirror" has etc/pacman.d/mirrorlist 'Server = https://good.exa
 check "puts the fastest first" [ "$(grep -m 1 '^Server' "$TMP/root/etc/pacman.d/mirrorlist")" = 'Server = https://good.example/$repo/os/$arch' ]
 check "removes the old one" lacks etc/pacman.d/mirrorlist old.example
 check "tells what to run next" says "Run 'sudo pacman -Syyu'"
+check "speed-tests with extra.files" grep -q '^https://good.example/extra/os/x86_64/extra.files$' "$TMP/web/.requests"
+run --yes
+check "a second run with the same result changes nothing" says "already uses these mirrors"
+check "and makes no new backup" backups 1
 export FAKE_MACHINE=aarch64
 run --yes
 check "refuses other architectures" fails

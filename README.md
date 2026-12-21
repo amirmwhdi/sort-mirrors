@@ -7,7 +7,7 @@ It fetches the official mirror lists, checks which mirrors are working and up to
 ## ✨ Features
 
 - **Reliable results:** A mirror must answer with valid files for your release and for every architecture you use (including multiarch, such as i386). Dead, incomplete, outdated, and expired mirrors are rejected, and so are block or login pages.
-- **Real speed test:** Mirrors are first tested in parallel for latency, then the best ones are compared by download speed. Your current mirror is tested too, so cloud mirrors such as `*.ec2.archive.ubuntu.com` are only replaced by faster ones.
+- **Sorted by real download speed:** Every complete and up-to-date mirror downloads a large file for about two seconds, one at a time so they do not share your bandwidth, and the mirrors are sorted by that speed. The time to connect is left out, so a distant but fast mirror can win. The ten fastest are measured twice and ranked by the average. Your current mirror is tested too, so cloud mirrors such as `*.ec2.archive.ubuntu.com` are only replaced by faster ones.
 - **Keeps your configuration:** On Ubuntu and Debian only the mirror address is changed. Your components, suites, options, comments, security updates, and third-party repositories stay as they are. If you use HTTPS, only HTTPS mirrors are considered.
 - **Both APT formats:** Supports `sources.list` and DEB822 (`.sources`) files.
 - **CachyOS CPU levels:** Writes the correct paths for the `x86_64`, `x86_64_v3`, and `x86_64_v4` mirrorlists.
@@ -44,12 +44,13 @@ Run it as your normal user. It uses `sudo` only to write the files.
 | :--------------- | :------------------------------------------------- |
 | `-n, --dry-run`  | Show what would change, without changing anything  |
 | `-y, --yes`      | Do not ask for confirmation                        |
+| `-l, --limit N`  | Speed-test only the `N` mirrors with the lowest latency, for a shorter run |
 | `--target NAME`  | CachyOS only: `cachyos`, `arch`, or `both`. Without it, a menu asks. |
 | `--list-backups` | List the available backups                         |
 | `--restore [ID]` | Restore a backup (default: the newest one)         |
 | `-h, --help`     | Show the help                                      |
 
-Options can also be written as `--target=both`, and short ones combined, as in `-ny`. The exit status is `0` on success and `1` on failure.
+Options can also be written as `--target=both` or `-l50`, and short ones combined, as in `-ny`. The exit status is `0` on success (also when you decline the changes), `1` on failure, and `130` when stopped with Ctrl-C.
 
 ### Requirements
 
@@ -64,12 +65,19 @@ Minimal installations may not have `curl` or `sudo`.
 
 1. **Identify:** Reads `/etc/os-release`. On Ubuntu and Debian the release is taken from your APT sources.
 2. **Fetch:** Downloads the official mirror list, with a fallback if it is not available.
-3. **Test:** Requests a small file from every mirror and from your current one in parallel, checks its contents, and sorts them by response time.
-4. **Verify:** Checks that the best mirrors have all the repositories and architectures you use, and compares their age with the official mirror. A mirror is outdated if it lacks a change that has been out for a day or is more than two days behind. APT files whose `Valid-Until` date has passed are rejected too.
-5. **Measure:** Downloads up to 4 MB from each of them, one at a time.
+3. **Check:** Requests a small file from every mirror and from your current one in parallel, and checks its contents.
+4. **Verify:** Checks, in parallel, that each of these mirrors has all the repositories and architectures you use, and compares its age with the official mirror. A mirror is outdated if it lacks a change that has been out for a day or is more than two days behind. APT files whose `Valid-Until` date has passed are rejected too.
+5. **Measure:** Downloads a large file from every remaining mirror for about two seconds, one mirror at a time, and sorts them by download speed. The time before the first byte arrives (connecting, TLS) is not counted. The ten fastest are measured a second time and ranked by the average of both runs.
+   - Test files: the `Contents` index on Ubuntu (about 50 MB) and Debian (about 40 MB), `extra.files` on Arch (about 50 MB), and `cachyos.files` on CachyOS (about 6 MB).
+   - A mirror without that file is tested with the package list instead, and marked in the results. A smaller file can only make a mirror look slower, never faster, so the speeds are compared directly.
+   - A web page or a very small file instead of the test file does not count as a result, so it cannot show a false, very high speed.
 6. **Apply:** Shows the changes, asks for confirmation, makes a backup, and replaces the files. APT gets the fastest mirror, pacman gets the five fastest.
 
-Testing hundreds of mirrors can take a few minutes on a slow connection.
+### How long it takes
+
+Each mirror gets 2 seconds plus one and a half times its latency, at most 15 seconds. In a real run over HTTPS to distant mirrors this came to about 6 seconds per mirror (235 Debian mirrors in 24 minutes); close mirrors on a fast connection take about 3 seconds. With 300 to 500 mirrors, a full run takes roughly 15 to 50 minutes. A progress line shows how much is left (one line every 25 mirrors when the output is not a terminal). For a quicker run, `--limit 50` tests only the 50 mirrors with the lowest latency, which takes a few minutes.
+
+The freshness check matters: in the same test, about 50 Ubuntu mirrors that Launchpad listed as up to date were 2 to 6 weeks behind and were skipped.
 
 ## ♻️ Backups
 
@@ -89,7 +97,7 @@ The current files are backed up before a restore, so running `--restore` twice u
 sort-mirrors.sh        options, distribution detection, loading of the modules
 lib/
   ui.sh                messages, confirmation, sudo
-  mirrors.sh           mirror lists, testing and ranking (select_mirrors)
+  mirrors.sh           mirror lists, checks and speed ranking (select_mirrors)
   files.sh             preview, backups, atomic writes, restore (apply_changes)
   apt.sh               replacing the mirror in APT sources (apt_update_mirrors)
   apt-sources.awk      parser for sources.list and DEB822 files

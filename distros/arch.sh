@@ -26,8 +26,9 @@ update_arch_mirrors() {
         return 1
     fi
     log "Fetching the Arch Linux mirror list..."
+    # extra.files (about 50 MB) is the speed test, extra.db (9 MB) if a mirror lacks it.
     selected=$(select_mirrors pacman "$ARCH_OFFICIAL" "core/os/x86_64/core.db" \
-        "extra/os/x86_64/extra.db" "$(get_arch_mirrors)" \
+        "extra/os/x86_64/extra.files extra/os/x86_64/extra.db" "$(get_arch_mirrors)" \
         "core/os/x86_64/core.db" "extra/os/x86_64/extra.db") || return 1
     mapfile -t mirrors <<< "$selected"
     # shellcheck disable=SC2016 # expanded by pacman

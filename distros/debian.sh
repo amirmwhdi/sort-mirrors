@@ -27,5 +27,6 @@ debian_main() {
     [ -n "$all" ] || warn "No mirror list is available, only the official mirror will be tested."
     candidates=$(printf '%s\n' "$official" "$all" | clean_urls)
 
-    apt_update_mirrors "Debian" "$arch" "$official" "$pattern" "$candidates" "$all"
+    # Contents-all.gz is about 40 MB; the main package list is about 10 MB.
+    apt_update_mirrors "Debian" "$arch" "$official" "$pattern" "$candidates" "$all" "main/Contents-all.gz"
 }

@@ -1,13 +1,18 @@
 #!/bin/bash
-# Downloading mirror lists and choosing the best mirrors.
+# Downloading mirror lists and choosing the fastest mirrors.
 #
-# Reads: WORK_DIR (temporary directory)
+# Reads: WORK_DIR (temporary directory), LIMIT (speed-test only the LIMIT mirrors
+# with the lowest latency, 0 for all)
 
 MIRRORS_COUNT=5
-MIRRORS_FINALISTS=10
-MIRRORS_MAX_BATCHES=5
 MIRRORS_JOBS=20
 MIRRORS_DAY=86400
+# Seconds of downloading per mirror, on top of the time it needs to connect.
+MIRRORS_SPEED_SECONDS=2
+# A complete download smaller than this is a page, not the speed-test file.
+MIRRORS_MIN_BYTES=262144
+# How many of the fastest mirrors are tested a second time.
+MIRRORS_RETEST=10
 
 # ---------------------------------------------------------------- mirror lists
 
@@ -35,11 +40,12 @@ prefer_https() {
 
 # --------------------------------------------------------------------- probes
 
+# Passes lines through and counts them on the terminal.
 show_progress() {
     local total="$1" done_count=0 line
     while IFS= read -r line; do
         done_count=$((done_count + 1))
-        [ -t 2 ] && printf '\r  %d/%d tested' "$done_count" "$total" >&2
+        [ -t 2 ] && printf '\r  %d/%d tested\033[K' "$done_count" "$total" >&2
         printf '%s\n' "$line"
     done
     [ -t 2 ] && printf '\n' >&2
@@ -196,36 +202,119 @@ verify_mirror() {
     echo "ok" > "$prefix.result"
 }
 
-# Prints bytes per second, 0 on failure. Reaching the time limit is fine.
+# Usage: measure_speed URL LATENCY
+# Downloads for about MIRRORS_SPEED_SECONDS and prints "STATUS BYTES_PER_SECOND":
+#   ok       the speed was measured
+#   missing  the mirror does not have the file: 404, an HTML page, or a complete
+#            download too small to be the test file (such pages arrive with the
+#            headers and would show an absurd speed)
+#   failed   anything else, with a speed of 0
+# The time before the first byte (connecting, TLS, the request) is left out, so the
+# result is the download speed and not the latency.
 measure_speed() {
-    local out
-    out=$(curl -sL --max-redirs 3 -r 0-4194303 --connect-timeout 5 --max-time 6 \
-        -o /dev/null -w '%{http_code} %{speed_download}' "$1")
-    case "$out" in
-        200\ *|206\ *) out="${out#* }"; echo "${out%%.*}" ;;
-        *) echo 0 ;;
-    esac
+    local url="$1" latency="$2" limit out status
+    # Mirrors far away need longer for the first byte.
+    limit=$(awk -v l="$latency" -v s="$MIRRORS_SPEED_SECONDS" 'BEGIN { t = s + 1.5 * l; printf "%.1f", (t > 15 ? 15 : t) }')
+    out=$(curl -sL --max-redirs 3 -r 0-67108863 --connect-timeout 5 --max-time "$limit" -o /dev/null \
+        -w '%{http_code} %{size_download} %{time_total} %{time_starttransfer} %{content_type}' "$url")
+    status=$?
+    awk -v status="$status" -v min="$MIRRORS_MIN_BYTES" '{
+        code = $1; size = $2; duration = $3 - $4; type = tolower($5)
+        if (code == 404 || code == 410 || type ~ /^text\/html/) print "missing 0"
+        else if (code != 200 && code != 206) print "failed 0"
+        else if (status == 0 && size < min) print "missing 0"
+        else if (size > 0 && duration > 0) printf "ok %d\n", size / duration
+        else print "failed 0"
+    }' <<< "${out:-000 0 0 0}"
+}
+
+# Usage: mirror_speed MIRROR LATENCY SPEED_PATH...
+# Prints "FILE_NUMBER BYTES_PER_SECOND" for the first speed-test file that the mirror
+# has, or "0 0" if the test failed.
+mirror_speed() {
+    local mirror="$1" latency="$2" path out number=0
+    shift 2
+    for path in "$@"; do
+        number=$((number + 1))
+        out=$(measure_speed "$mirror$path" "$latency")
+        case "$out" in
+            missing\ *) continue ;;
+            ok\ *) echo "$number ${out#ok }"; return ;;
+            *) break ;;
+        esac
+    done
+    echo "0 0"
+}
+
+# Usage: report_progress DONE TOTAL START_SECONDS
+report_progress() {
+    local done_count="$1" total="$2" start="$3" eta
+    if [ -t 2 ]; then
+        if [ "$done_count" -gt 0 ]; then
+            eta=$(( (SECONDS - start) * (total - done_count) / done_count ))
+        else
+            eta=$((total * (MIRRORS_SPEED_SECONDS + 2)))
+        fi
+        printf '\r  %d/%d tested, about %d:%02d left\033[K' "$done_count" "$total" $((eta / 60)) $((eta % 60)) >&2
+    elif [ "$done_count" -gt 0 ] && [ $((done_count % 25)) -eq 0 ]; then
+        log "  $done_count/$total tested"
+    fi
 }
 
 # ------------------------------------------------------------------ selection
 
-# Usage: select_mirrors KIND OFFICIAL LATENCY_PATH SPEED_PATH CANDIDATES VERIFY_PATH...
+# Checks the ranked mirrors ("LATENCY URL" lines) in parallel and prints the
+# complete and up-to-date ones in the same order.
+verify_all() {
+    local kind="$1" ranked="$2" lines i result running=0
+    # Background jobs ignore Ctrl-C, so they are stopped here.
+    trap 'jobs -p | xargs -r kill 2>/dev/null; exit 130' INT TERM
+    mapfile -t lines <<< "$ranked"
+    for i in "${!lines[@]}"; do
+        verify_mirror "$kind" "${lines[$i]#* }" "$WORK_DIR/check.$i" &
+        running=$((running + 1))
+        if [ "$running" -ge "$MIRRORS_JOBS" ]; then
+            wait -n
+            running=$((running - 1))
+        fi
+    done
+    wait
+    trap 'exit 130' INT TERM
+    for i in "${!lines[@]}"; do
+        result=$(cat "$WORK_DIR/check.$i.result" 2>/dev/null || echo "not checked")
+        if [ "$result" = "ok" ]; then
+            printf '%s\n' "${lines[$i]}"
+        else
+            log "  Skipping ${lines[$i]#* } ($result)"
+        fi
+    done
+}
+
+# Usage: select_mirrors KIND OFFICIAL LATENCY_PATH SPEED_PATHS CANDIDATES VERIFY_PATH...
 #   KIND          apt or pacman, decides how file contents are checked
 #   OFFICIAL      base URL of the official mirror, the reference for freshness
 #   LATENCY_PATH  small file requested from every candidate
-#   SPEED_PATH    larger file used to compare the download speed of the finalists
+#   SPEED_PATHS   space-separated large files for the speed test, the first one that
+#                 a mirror has is used
 #   CANDIDATES    newline-separated base URLs
 #   VERIFY_PATH   files a mirror must have in an up-to-date version, the first is mandatory
-# Prints a table on stderr and the best mirrors on stdout, fastest first.
+# Every complete and up-to-date mirror gets a download test, one at a time, and the
+# mirrors are sorted by download speed. A smaller fallback file can only make a mirror
+# look slower, never faster (pages and tiny files are not counted), so all results are
+# compared directly. The best ones are tested a second time and ranked by the average.
+# Prints a table on stderr and the fastest mirrors on stdout, fastest first.
 select_mirrors() {
-    local kind="$1" official="$2" latency_path="$3" speed_path="$4" candidates="$5"
-    local total ranked batch line url result offset i speed verified=() results=""
+    local kind="$1" official="$2" latency_path="$3" speed_paths="$4" candidates="$5"
+    local total ranked verified count line url result start n=0 results="" retested=""
+    local second top rest
+    local paths=()
+    mapfile -t paths < <(tr ' ' '\n' <<< "$speed_paths" | awk 'NF && !seen[$0]++')
     shift 5
 
     prepare_reference "$kind" "$official" "$@" || return 1
 
     total=$(wc -l <<< "$candidates")
-    log "Testing $total mirrors..."
+    log "Checking $total mirrors..."
     ranked=$(tr '\n' '\0' <<< "$candidates" |
         xargs -0 -r -n 1 -P "$MIRRORS_JOBS" bash -c 'probe_latency "$@"' _ "$kind" "$WORK_DIR" "$latency_path" |
         show_progress "$total" | grep -v '^-$' | sort -n)
@@ -235,42 +324,63 @@ select_mirrors() {
     fi
     log "$(wc -l <<< "$ranked") of $total mirrors answered correctly."
 
-    for ((offset = 0; offset < MIRRORS_MAX_BATCHES * MIRRORS_FINALISTS; offset += MIRRORS_FINALISTS)); do
-        mapfile -t batch < <(tail -n "+$((offset + 1))" <<< "$ranked" | head -n "$MIRRORS_FINALISTS")
-        [ "${#batch[@]}" -gt 0 ] || break
-        for i in "${!batch[@]}"; do
-            verify_mirror "$kind" "${batch[$i]#* }" "$WORK_DIR/check.$i" &
-        done
-        wait
-        for i in "${!batch[@]}"; do
-            url="${batch[$i]#* }"
-            result=$(cat "$WORK_DIR/check.$i.result")
-            if [ "$result" = "ok" ]; then
-                verified+=("${batch[$i]}")
-            else
-                log "  Skipping $url ($result)"
-            fi
-        done
-        [ "${#verified[@]}" -ge "$MIRRORS_COUNT" ] && break
-    done
-    if [ "${#verified[@]}" -eq 0 ]; then
+    verified=$(verify_all "$kind" "$ranked")
+    if [ -z "$verified" ]; then
         error "No complete and up-to-date mirror was found."
         return 1
     fi
+    count=$(wc -l <<< "$verified")
+    log "$count mirrors are complete and up to date."
+    if [ "$LIMIT" -gt 0 ] && [ "$count" -gt "$LIMIT" ]; then
+        verified=$(head -n "$LIMIT" <<< "$verified")
+        count="$LIMIT"
+        log "Only the $LIMIT with the lowest latency are speed-tested (--limit)."
+    fi
 
     # One at a time, so that the downloads do not slow each other down.
-    log "Measuring download speed of ${#verified[@]} mirrors..."
-    for line in "${verified[@]}"; do
-        speed=$(measure_speed "${line#* }$speed_path")
-        results+="$speed $line"$'\n'
-    done
-    results=$(printf '%s' "$results" | sort -s -k1,1nr | head -n "$MIRRORS_COUNT")
+    log "Testing the download speed of $count mirrors, one at a time..."
+    start=$SECONDS
+    while IFS= read -r line; do
+        report_progress "$n" "$count" "$start"
+        n=$((n + 1))
+        url="${line#* }"
+        result=$(mirror_speed "$url" "${line%% *}" "${paths[@]}")
+        if [ "${result%% *}" = "0" ]; then
+            [ -t 2 ] && printf '\r\033[K' >&2
+            log "  Skipping $url (the speed test failed)"
+        else
+            # FILE_NUMBER SPEED LATENCY URL
+            results+="$result $line"$'\n'
+        fi
+    done <<< "$verified"
+    [ -t 2 ] && printf '\r\033[K' >&2
+    if [ -z "$results" ]; then
+        error "No mirror could be downloaded from during the speed test."
+        return 1
+    fi
 
+    # A single sample is noisy, so the best ones are measured again.
+    results=$(printf '%s' "$results" | sort -s -k2,2nr)
+    top=$(head -n "$MIRRORS_RETEST" <<< "$results")
+    rest=$(tail -n "+$((MIRRORS_RETEST + 1))" <<< "$results")
+    log "Testing the $(wc -l <<< "$top") fastest mirrors again..."
+    while IFS= read -r line; do
+        url="${line##* }"
+        second=$(mirror_speed "$url" "$(awk '{ print $3 }' <<< "$line")" "${paths[@]}")
+        # The average of both runs; a failed second run counts as 0.
+        retested+=$(awk -v s="$second" '{ split(s, b, " "); speed = (b[1] == $1 ? b[2] : 0); printf "%s %d %s %s\n", $1, ($2 + speed) / 2, $3, $4 }' <<< "$line")$'\n'
+    done <<< "$top"
+    log "Speed test finished in $((SECONDS - start)) seconds."
+
+    results=$(printf '%s%s\n' "$retested" "$rest" | awk 'NF' | sort -s -k2,2nr | head -n "$MIRRORS_COUNT")
     {
         echo ""
-        echo "=== Fastest mirrors ==="
-        awk '{ printf "%2d. %-60s %7.2f MB/s  (latency %.2fs)\n", NR, $3, $1 / 1000000, $2 }' <<< "$results"
+        echo "=== Fastest mirrors by download speed ==="
+        awk '{
+            note = ($1 > 1 ? "  (tested with a smaller file)" : "")
+            printf "%2d. %-60s %7.2f MB/s  (latency %.2fs)%s\n", NR, $4, $2 / 1000000, $3, note
+        }' <<< "$results"
         echo ""
     } >&2
-    awk '{ print $3 }' <<< "$results"
+    awk '{ print $4 }' <<< "$results"
 }

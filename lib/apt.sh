@@ -37,15 +37,18 @@ apt_scan() {
     done
 }
 
-# Usage: apt_update_mirrors NAME ARCH OFFICIAL PATTERN CANDIDATES KNOWN_MIRRORS
+# Usage: apt_update_mirrors NAME ARCH OFFICIAL PATTERN CANDIDATES KNOWN_MIRRORS SPEED_FILE
 #   NAME          distribution name for messages
 #   ARCH          dpkg architecture
 #   OFFICIAL      URL of the official mirror
 #   PATTERN       regular expression for official mirror URLs, without the scheme
 #   CANDIDATES    newline-separated mirrors to test
 #   KNOWN_MIRRORS newline-separated mirrors that may be replaced
+#   SPEED_FILE    large file in dists/RELEASE/ for the speed test, "ARCH" is replaced.
+#                 main/binary-ARCH/Packages.xz is used if a mirror does not have it.
 apt_update_mirrors() {
     local name="$1" arch="$2" official="$3" pattern="$4" candidates="$5" known="$6"
+    local speed_file="${7//ARCH/$2}"
     local list files suites suite release current foreign selected best i changes=()
     local verify=()
 
@@ -99,7 +102,8 @@ apt_update_mirrors() {
     fi
 
     selected=$(select_mirrors apt "$official" "${verify[0]}" \
-        "dists/$release/main/binary-$arch/Packages.xz" "$candidates" "${verify[@]}") || return 1
+        "dists/$release/$speed_file dists/$release/main/binary-$arch/Packages.xz" \
+        "$candidates" "${verify[@]}") || return 1
     best=$(head -n 1 <<< "$selected")
 
     for i in "${!files[@]}"; do

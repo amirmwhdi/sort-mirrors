@@ -57,5 +57,6 @@ ubuntu_main() {
     [ -n "$candidates" ] || warn "No mirror list is available, only the official mirror will be tested."
     candidates=$(printf '%s\n' "$official" "$candidates" | clean_urls)
 
-    apt_update_mirrors "Ubuntu" "$arch" "$official" "$pattern" "$candidates" "$all"
+    # Contents-ARCH.gz is about 50 MB; the main package list is only about 1.4 MB.
+    apt_update_mirrors "Ubuntu" "$arch" "$official" "$pattern" "$candidates" "$all" "Contents-ARCH.gz"
 }

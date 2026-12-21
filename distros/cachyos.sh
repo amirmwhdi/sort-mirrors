@@ -54,8 +54,9 @@ update_cachyos_mirrors() {
         return 1
     fi
     log "Fetching the CachyOS mirror list..."
-    selected=$(select_mirrors pacman "$CACHYOS_OFFICIAL" "${verify[0]}" "${verify[0]}" \
-        "$(get_cachyos_mirrors)" "${verify[@]}") || return 1
+    # cachyos.files (about 6 MB) is the speed test, cachyos.db if a mirror lacks it.
+    selected=$(select_mirrors pacman "$CACHYOS_OFFICIAL" "${verify[0]}" \
+        "x86_64/cachyos/cachyos.files ${verify[0]}" "$(get_cachyos_mirrors)" "${verify[@]}") || return 1
     mapfile -t mirrors <<< "$selected"
 
     # Each CPU level has its own directory, pacman.conf defines $arch_v3 and $arch_v4.

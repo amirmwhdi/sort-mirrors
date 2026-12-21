@@ -1,17 +1,23 @@
 #!/bin/bash
 # Stand-in for curl that serves files from $FAKE_WEB/HOST/PATH.
 # $FAKE_WEB/HOST/.down     the host refuses connections, and does so quickly
-# $FAKE_WEB/HOST/.latency  value for time_total (default 0.500000)
-# $FAKE_WEB/HOST/.speed    value for speed_download (default 1000000)
+# $FAKE_WEB/HOST/.latency  seconds before the first byte (default 0.500000)
+# $FAKE_WEB/HOST/.speed    download speed in bytes per second (default 1000000)
 # $FAKE_WEB/HOST/.nohttps  the host only answers over plain HTTP
+# A file whose content is "SIZE:N" counts as N bytes, so that large downloads need no
+# large files. Files starting with "<" or with "SIZE:N html" are served as text/html.
+# -r and --max-time are applied to the transfer. Every request is logged to
+# $FAKE_WEB/.requests.
 
-fail=0 head="" body="" format="" url=""
+fail=0 head="" body="" format="" url="" range="" max_time=""
 while [ "$#" -gt 0 ]; do
     case "$1" in
         -D) head="$2"; shift ;;
         -o) body="$2"; shift ;;
         -w) format="$2"; shift ;;
-        -r|-A|--max-redirs|--connect-timeout|--max-time|--retry) shift ;;
+        -r) range="$2"; shift ;;
+        --max-time) max_time="$2"; shift ;;
+        -A|--max-redirs|--connect-timeout|--retry) shift ;;
         -f*) fail=1 ;;
         -*) ;;
         *) url="$1" ;;
@@ -24,17 +30,30 @@ path="${path%%\?*}"
 host="$FAKE_WEB/${path%%/*}"
 file="$FAKE_WEB/$path"
 [[ "$file" == */ ]] && file="${file}index"
-latency=0.500000 speed=1000000 code=404 status=0
+latency=0.500000 speed=1000000 code=404 status=0 size=0 type="text/html"
+echo "$url" >> "$FAKE_WEB/.requests"
 
 [ -f "$host/.latency" ] && latency=$(< "$host/.latency")
 [ -f "$host/.speed" ] && speed=$(< "$host/.speed")
 [ -n "$head" ] && : > "$head"
 
 if [ ! -d "$host" ] || [ -f "$host/.down" ] || { [[ "$url" == https:* ]] && [ -f "$host/.nohttps" ]; }; then
-    code=000 latency=0.001218 speed=0 status=7
+    code=000 latency=0.001218 speed=0 status=7 type=""
 elif [ -f "$file" ]; then
     code=200
-    [ -n "$head" ] && printf 'HTTP/1.1 200 OK\r\nLast-Modified: %s\r\n' \
+    content=$(head -c 32 "$file")
+    if [[ "$content" == SIZE:* ]]; then
+        size="${content#SIZE:}"
+        size="${size%%[!0-9]*}"
+    else
+        size=$(wc -c < "$file")
+    fi
+    [[ "$content" == "<"* || "$content" == SIZE:*" html"* ]] || type="application/octet-stream"
+    if [ -n "$range" ] && [ "$size" -gt $((${range#*-} + 1)) ]; then
+        code=206
+        size=$((${range#*-} + 1))
+    fi
+    [ -n "$head" ] && printf 'HTTP/1.1 %s OK\r\nLast-Modified: %s\r\n' "$code" \
         "$(date -u -r "$file" '+%a, %d %b %Y %H:%M:%S GMT')" > "$head"
     if [ -n "$body" ]; then cat "$file" > "$body"; else cat "$file"; fi
 else
@@ -48,8 +67,19 @@ else
     fi
 fi
 
+# The transfer takes size / speed seconds after the first byte, cut off at --max-time
+# (curl then exits with 28). The test files are tiny, so more digits than curl prints
+# are needed to keep that time above zero.
+read -r total size status < <(awk -v l="$latency" -v n="$size" -v s="$speed" -v m="${max_time:-0}" -v st="$status" 'BEGIN {
+    t = l + (s > 0 ? n / s : 0)
+    if (m > 0 && t > m) { n = (m > l ? int((m - l) * s) : 0); t = m; st = 28 }
+    printf "%.12f %d %d\n", t, n, st
+}')
 format="${format//%\{http_code\}/$code}"
-format="${format//%\{time_total\}/$latency}"
+format="${format//%\{size_download\}/$size}"
+format="${format//%\{time_starttransfer\}/$latency}"
+format="${format//%\{time_total\}/$total}"
 format="${format//%\{speed_download\}/$speed}"
+format="${format//%\{content_type\}/$type}"
 printf '%s' "$format"
 exit "$status"

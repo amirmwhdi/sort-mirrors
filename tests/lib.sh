@@ -80,7 +80,7 @@ setting() { mkdir -p "$TMP/web/$1"; echo "$3" > "$TMP/web/$1/.$2"; }
 apt_mirror() {
     local suite
     web "$1/dists/$2/main/binary-$3/Release" "Architecture: $3\n" "${4:-}"
-    web "$1/dists/$2/main/binary-$3/Packages.xz" "packages" "${4:-}"
+    web "$1/dists/$2/main/binary-$3/Packages.xz" "SIZE:10000000" "${4:-}"
     for suite in "$2" "$2-updates" "$2-backports"; do
         web "$1/dists/$suite/Release" "Origin: Test\n" "${4:-}"
     done
@@ -115,6 +115,7 @@ arch_web() {
     for host in geo.mirror.pkgbuild.com good.example; do
         pacman_db "$host/core/os/x86_64/core.db"
         pacman_db "$host/extra/os/x86_64/extra.db"
+        web "$host/extra/os/x86_64/extra.files" "SIZE:50000000"
     done
     setting good.example speed 9000000
     web archlinux.org/mirrorlist/index '#Server = https://good.example/$repo/os/$arch\n'
@@ -125,6 +126,7 @@ cachyos_web() {
     local host level
     for host in cdn77.cachyos.org/repo good.example/cachyos/repo; do
         pacman_db "$host/x86_64/cachyos/cachyos.db"
+        web "$host/x86_64/cachyos/cachyos.files" "SIZE:6000000"
         for level in v3 v4; do
             pacman_db "$host/x86_64_$level/cachyos-$level/cachyos-$level.db"
         done
